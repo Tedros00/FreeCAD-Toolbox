@@ -133,6 +133,12 @@ class ToolboxPart:
         for name, _, _, _, _ in getattr(fam, "FIELDS", []):
             options[name.lower()] = getattr(obj, name)
         shape = fam.build(prm, L, b, options)
+        # drop the modelling history names: they change with the tooth count, and FreeCAD then
+        # reports joint references as missing; plain edge numbers are what we retarget
+        try:
+            shape.ElementMap = {}
+        except Exception:
+            pass
         # note which joints use which edge before the shape changes: FreeCAD renumbers
         # references on its own when it does, and the numbers no longer mean the same edge
         names = [n for n in ("MateEdge", "TopEdge") if hasattr(obj, n)]
@@ -151,9 +157,9 @@ class ToolboxPart:
             obj.ThreadLength = b if b else L
             size_text = f"{obj.Size} x {_fmt(L)}"
         short = size_text.replace(" x ", "x").split(" (")[0]
-        if hasattr(fam, "summary"):  # gears: module and tooth count
-            short = f"M{obj.Size} {fam.summary(prm, options)}" if "DP" not in obj.Size \
-                else f"{obj.Size} {fam.summary(prm, options)}"
+        if hasattr(fam, "summary"):  # gears and sprockets: size and tooth count
+            prefix = "" if "DP" in obj.Size else fam.SIZE_PREFIX
+            short = f"{prefix}{obj.Size} {fam.summary(prm, options)}"
             size_text = short
         obj.Designation = f"{obj.Title} - {size_text}"
         if obj.AutoLabel:

@@ -53,7 +53,7 @@ class ToolboxPartPanel:
         self.length = self.thread_len = None
         unit = "Size"
         if hasattr(self.fam, "FIELDS"):
-            unit = "Diametral pitch" if "DP" in obj.Size else "Module"
+            unit = "Diametral pitch" if "DP" in obj.Size else self.fam.SIZE_LABEL
         form.addRow(unit, self.size)
         if self.fam.HAS_LENGTH:
             self.length = QtWidgets.QComboBox()

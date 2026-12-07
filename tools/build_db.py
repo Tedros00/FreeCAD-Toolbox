@@ -18,6 +18,7 @@ import bearing_data  # noqa: E402
 import washer_data  # noqa: E402
 import fastener_data  # noqa: E402
 import gear_data  # noqa: E402
+import sprocket_data  # noqa: E402
 
 SRC, DST = sys.argv[1], sys.argv[2]
 
@@ -312,6 +313,8 @@ for i, r in enumerate(catalogue):
     if not fam_name and r["data_table"]:
         fam_name = gear_data.classify(r["category"], r["subcategory"], r["title"])
     if not fam_name and r["data_table"]:
+        fam_name = sprocket_data.classify(r["category"], r["subcategory"], r["title"], cols(r["data_table"]))
+    if not fam_name and r["data_table"]:
         fam_name = fastener_data.classify(r["category"], r["subcategory"], r["title"], r["prefix"],
                                           cols(r["data_table"]))
     units = "in" if r["prefix"] in INCH else "mm"
@@ -324,8 +327,9 @@ for i, r in enumerate(catalogue):
                  r["title"], r["template"], fam_name, units, r["data_table"], i))
     if not fam_name:
         continue
-    if fam_name in gear_data.FAMILIES:
-        rows = gear_data.sizes(list(rows_of(r["data_table"])), r["prefix"], units, num)
+    if fam_name in gear_data.FAMILIES or fam_name in sprocket_data.FAMILIES:
+        module = gear_data if fam_name in gear_data.FAMILIES else sprocket_data
+        rows = module.sizes(list(rows_of(r["data_table"])), r["prefix"], units, num)
         for j, (label, prm) in enumerate(rows):
             dst.execute("insert into sizes values (?,?,?,?,?)", (pid, label, label, j, json.dumps(prm)))
         n_sizes += len(rows)

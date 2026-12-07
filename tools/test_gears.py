@@ -189,6 +189,64 @@ except Exception:
     failures.append("gear placement: " + traceback.format_exc())
 App.closeDocument(doc.Name)
 
+print("== sprockets (every chain size)")
+count = 0
+t0 = time.time()
+for pid in db.ported_types():
+    pt = db.part_type(pid)
+    if not pt["family"].endswith("sprocket"):
+        continue
+    fam = families.get(pt["family"])
+    for i, (label, base, p) in enumerate(db.sizes(pid)):
+        try:
+            over = {}
+            if i % 5 == 1:
+                over = {"hubstyle": "One side", "bore": 0.3 * fam.root_diameter(p, 17), "keyway": "One"}
+            if pt["family"] == "strand_sprocket" and i % 4 == 0:
+                over["strands"] = "3"
+            shape = fam.build(p, None, None, options(fam, **over))
+            valid(shape, f"{pt['standard']} {pt['title']} {label} {over}")
+            count += 1
+        except Exception as e:
+            failures.append(f"{pt['family']} {pt['standard']} {label}: {type(e).__name__}: {e}")
+print(f"   {count} sprockets in {time.time() - t0:.0f}s")
+iso = db.find_type("ISO", "Simple ISO 606")
+fam = families.get("roller_sprocket")
+prm = db.size_params(iso, "08B-1")[1]  # 1/2 inch pitch, 8.51 roller
+for z in (9, 17, 38, 90):
+    s = fam.build(prm, None, None, options(fam, teeth=z))
+    Rp = prm["pitch"] / math.sin(math.pi / z) / 2
+    radii = [math.hypot(v.X, v.Y) for v in s.Vertexes]
+    valid(s, f"08B {z}T")
+    # a roller of the chain must sit in a tooth gap without cutting into the teeth
+    roller = Part.makeCylinder(prm["roller"] / 2, prm["tooth_w"], V(Rp, 0, 0))
+    overlap = s.common(roller).Volume
+    check(overlap < 0.5, f"08B {z}T: roller does not seat, overlap {overlap:.2f}")
+    print(f"   08B {z}T: pitch dia {2 * Rp:.2f}, outside {2 * max(radii):.2f}, roller overlap {overlap:.4f}")
+
+doc = App.newDocument("Sprockets")
+asm = doc.addObject("Assembly::AssemblyObject", "Assembly")
+jg = asm.newObject("Assembly::JointGroup", "Joints")
+try:
+    shaft = add_part("Shaft", Part.makeCylinder(20, 5).fuse(Part.makeCylinder(12.5, 40, V(0, 0, 5))).removeSplitter(),
+                     App.Placement(V(0, 0, 0), App.Rotation(V(0, 1, 0), 90)))
+    doc.recompute()
+    e = edge_at(shaft, V(0, 0, 5), 12.5)
+    obj, joint, info = placement.insert_on_hole(iso, asm, f"Shaft.{e}", assembly=asm)
+    doc.recompute(); asm.solve()
+    print(f"   on a 25 mm shaft: {obj.Label}, bore {obj.Bore:g}")
+    want = App.Rotation(V(0, 1, 0), 90).multVec(V(0, 0, 1))
+    check(abs(obj.Bore - 25) < 1e-6 and joint is not None, f"sprocket bore/joint {obj.Bore}")
+    check((obj.getGlobalPlacement().Base - V(5, 0, 0)).Length < 1e-4
+          and (obj.getGlobalPlacement().Rotation.multVec(V(0, 0, 1)) - want).Length < 1e-4, "sprocket seated")
+    obj.Teeth = 30
+    obj.HubStyle = "Both sides"
+    doc.recompute(); asm.solve()
+    check(obj.Shape.isValid() and (obj.getGlobalPlacement().Base - V(5, 0, 0)).Length < 1e-4, "sprocket after edit")
+except Exception:
+    failures.append("sprocket placement: " + traceback.format_exc())
+App.closeDocument(doc.Name)
+
 print("\nFAILURES:", len(failures))
 for f in failures[:30]:
     print(" -", f)

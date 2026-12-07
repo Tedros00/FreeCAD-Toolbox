@@ -39,6 +39,9 @@ _FAMILIES = {
     "bevel_gear": "gears:bevel_gear",
     "bevel_pinion": "gears:bevel_pinion",
     "miter_gear": "gears:miter_gear",
+    "roller_sprocket": "sprockets:roller_sprocket",
+    "strand_sprocket": "sprockets:strand_sprocket",
+    "silent_sprocket": "sprockets:silent_sprocket",
 }
 
 

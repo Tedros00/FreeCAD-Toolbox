@@ -28,6 +28,10 @@ def default_size(pid):
     fam = family_of(pid)
     if fam.KIND == "bearing":
         return fit_bearing(pid, fam.DEFAULT_D, "d")
+    labels = {label for label, _, _ in sizes}
+    for label in getattr(fam, "PREFERRED", ()):
+        if label in labels:
+            return label
     return min(sizes, key=lambda s: (abs(s[2]["d"] - fam.DEFAULT_D), -(s[2].get("pitch") or 0.0)))[0]
 
 
@@ -546,16 +550,37 @@ def plan_gear(pid, root, sub):
         return wanted, None, dict(seat, fields={"OutsideDiameter": round(dia, 4)})
     if not seat["shaft"]:
         return None, None, None
-    std = db.part_type(pid)["prefix"]
-    bores = [b[0] for b in db.bores(std)]
-    bore = min(bores, key=lambda b: abs(b - dia)) if bores else dia
-    if abs(bore - dia) > 0.02 * dia:
-        bore = round(dia, 4)  # no standard bore for this shaft
+    bore = standard_bore(pid, dia)
     need = 1.35 * bore / max(teeth - 2.5, 1.0)  # leave a rim around the bore
     if module[wanted] < need:
         fitting = [label for label, m in module.items() if m >= need]
         wanted = min(fitting, key=module.get) if fitting else max(module, key=module.get)
     return wanted, None, dict(seat, fields={"Bore": bore})
+
+
+def standard_bore(pid, dia):
+    bores = [b[0] for b in db.bores(db.part_type(pid)["prefix"])]
+    bore = min(bores, key=lambda b: abs(b - dia)) if bores else dia
+    return bore if abs(bore - dia) <= 0.02 * dia else round(dia, 4)
+
+
+def plan_sprocket(pid, root, sub):
+    """On a shaft: bore matched; the chain stays as chosen, teeth are added if the sprocket
+    would otherwise be too small for the shaft."""
+    seat = analyze_seat(root, sub)
+    if seat is None or not seat["shaft"]:
+        return None, None, None
+    fam = family_of(pid)
+    size = default_size(pid)
+    prm = db.size_params(pid, size)[1]
+    bore = standard_bore(pid, seat["diameter"])
+    default = teeth = next(f[2] for f in fam.FIELDS if f[0] == "Teeth")
+    while fam.root_diameter(prm, teeth) < 1.35 * bore and teeth < 200:
+        teeth += 1
+    fields = {"Bore": bore}
+    if teeth != default:
+        fields["Teeth"] = teeth
+    return size, None, dict(seat, fields=fields)
 
 
 def plan_on_hole(part_type_id, root, sub):
@@ -567,6 +592,8 @@ def plan_on_hole(part_type_id, root, sub):
         return None, None, None
     if fam.KIND == "gear":
         return plan_gear(part_type_id, root, sub)
+    if fam.KIND == "sprocket":
+        return plan_sprocket(part_type_id, root, sub)
     if fam.KIND == "bearing":
         seat = analyze_seat(root, sub)
         if seat is None:

@@ -1,4 +1,4 @@
-"""Involute gears: spur, helical, internal, rack, straight bevel / miter.
+﻿"""Involute gears: spur, helical, internal, rack, straight bevel / miter.
 
 Size is the module (diametral pitch for ANSI inch); everything else (teeth, pressure angle, face
 width, hub, bore, keyway, ...) is a field on the part. A length field left at 0 means automatic.
@@ -121,6 +121,8 @@ class _Gear:
     HAS_LENGTH = False
     OPTIONS = {}
     LABEL_PREFIX = "Gear"
+    SIZE_LABEL = "Module"
+    SIZE_PREFIX = "M"
     DEFAULT_D = 2.0  # module
     COLOR = (0.62, 0.55, 0.36)
 
