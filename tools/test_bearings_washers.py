@@ -172,7 +172,7 @@ for pid in db.ported_types():
     fam = families.get(pt["family"])
     if fam.KIND != "washer":
         continue
-    for label, base, p in db.sizes(pid):
+    for label, base, p in db.sizes(pid):  # every washer size
         try:
             shape = fam.build(p)
             bb = shape.optimalBoundingBox(True, False)
@@ -251,6 +251,123 @@ try:
     seated(w3, V(150, 0, 5), V(0, 0, 1), "washer on pin")
 except Exception:
     failures.append("washer mating: " + traceback.format_exc())
+App.closeDocument(doc.Name)
+
+# ------------------------------------------------------------- hex bolts and nuts
+print("== hex bolt and nut sweep (every size)")
+fcount = {}
+t0 = time.time()
+for pid in db.ported_types():
+    pt = db.part_type(pid)
+    if pt["family"] not in ("hex_bolt", "hex_nut", "square_nut"):
+        continue
+    fam = families.get(pt["family"])
+    for n, (label, base, p) in enumerate(db.sizes(pid)):
+        try:
+            problems = []
+            if fam.KIND == "screw":
+                lens = db.lengths(pid, base)
+                if not lens:
+                    failures.append(f"hex_bolt {pid} {label}: no lengths")
+                    continue
+                L, b = lens[0] if n % 2 else lens[len(lens) // 2]
+                shape = fam.build(p, L, b, {"thread_display": "Cosmetic" if n % 3 == 0 else "Simplified"})
+                bb = shape.optimalBoundingBox(True, False)
+                if abs(bb.ZMin + L) > 1e-3:
+                    problems.append(f"length {-bb.ZMin} != {L}")
+            else:
+                shape = fam.build(p)
+                bb = shape.optimalBoundingBox(True, False)
+                if abs(bb.ZMin) > 1e-3 or abs(bb.ZMax - p["m"]) > 0.02 * p["m"] + 1e-3:
+                    problems.append(f"height {bb.ZMin:.3f}..{bb.ZMax:.3f} vs {p['m']}")
+                if p.get("style") != "cap" and not placement.axial_edge(shape, p["m"], 1e-4) \
+                        and p.get("style") not in ("slotted", "castle"):
+                    problems.append("no top edge")
+            if not shape.isValid() or len(shape.Solids) != 1:
+                problems.append(f"invalid shape ({len(shape.Solids)} solids)")
+            if not fam.mate_edge(shape, p):
+                problems.append("no mate edge")
+            if problems:
+                failures.append(f"{pt['family']} {pid} {label}: {'; '.join(problems)}")
+            fcount[pt["family"]] = fcount.get(pt["family"], 0) + 1
+        except Exception as e:
+            failures.append(f"{pt['family']} {pid} {label}: {type(e).__name__}: {e}")
+print("  ", fcount, f"{time.time() - t0:.0f}s")
+
+print("== bolt and nut mating")
+doc = App.newDocument("Bolted")
+asm = doc.addObject("Assembly::AssemblyObject", "Assembly")
+jg = asm.newObject("Assembly::JointGroup", "Joints")
+
+
+def holed(x, z, height, r=4.5):
+    return Part.makeBox(40, 40, height, V(x - 20, -20, z)).cut(Part.makeCylinder(r, height + 2, V(x, 0, z - 1)))
+
+
+tilt = App.Placement(V(5, 7, 3), App.Rotation(V(1, 0, 0), 25))
+lower = add_part("Lower", holed(0, 0, 10), tilt, ground=True)
+upper = add_part("Upper", holed(0, 10, 12), tilt, ground=True)
+single = add_part("Single", holed(100, 0, 10), App.Placement(), ground=True)
+cover = add_part("Cover", holed(200, 8, 6), App.Placement(), ground=True)
+body = add_part("Body", Part.makeBox(40, 40, 8, V(180, -20, -4)).fuse(Part.makeBox(40, 40, 4, V(180, -20, 4)))
+                .removeSplitter().cut(Part.makeCylinder(3.4, 10, V(200, 0, -2))), App.Placement(), ground=True)
+doc.recompute()
+bolt_type = db.find_type("ISO", "4014")
+nut_type = db.find_type("ISO", "4032")
+full_thread = db.find_type("ISO", "4017")  # lengths from 16 mm for M8
+washer_type = db.find_type("ISO", "7089")
+up = tilt.Rotation.multVec(V(0, 0, 1))
+try:
+    # bolt into two stacked plates: length covers both
+    e = edge_at(upper, V(0, 0, 22), 4.5)
+    bolt, j, h = placement.insert_on_hole(bolt_type, asm, f"Upper.{e}", assembly=asm)
+    doc.recompute(); asm.solve()
+    print(f"   bolt through 12 + 10: {bolt.Size} x {bolt.Length} (grip {h['depth']:.2f})")
+    check(bolt.Size == "M8", f"bolt size {bolt.Size}")
+    check(abs(h["depth"] - 22) < 1e-4, f"grip through two plates {h['depth']}")
+    seated(bolt, tilt.multVec(V(0, 0, 22)), up, "bolt")
+    # washer dropped on the bolt goes to the far side, nut on that washer
+    target = placement.resolve_target(asm, f"{bolt.Name}.Face1")
+    w, jw, hw = placement.insert_on_hole(washer_type, asm, target, assembly=asm)
+    doc.recompute(); asm.solve()
+    seated(w, tilt.multVec(V(0, 0, 0)), up * -1, "washer on bolt end")
+    check(abs(w.Proxy.params(w)[1]["d"] - 8) < 1e-6 and jw is not None, f"washer on bolt: {w.Size} joint {jw}")
+    before = float(bolt.Length)
+    target = placement.resolve_target(asm, f"{w.Name}.Face1")
+    nut, jn, hn = placement.insert_on_hole(nut_type, asm, target, assembly=asm)
+    doc.recompute(); asm.solve()
+    wh = w.Proxy.params(w)[1]["h"]
+    nm = nut.Proxy.params(nut)[1]["m"]
+    print(f"   washer + nut: {w.Size}, {nut.Size}, bolt {before:g} -> {bolt.Length}")
+    seated(nut, tilt.multVec(V(0, 0, -wh)), up * -1, "nut on washer")
+    check(nut.Size.startswith("M8") and jn is not None, f"nut: {nut.Size}")
+    check(float(bolt.Length) >= 22 + wh + nm - 1e-6, f"bolt long enough for the nut ({bolt.Length})")
+    seated(bolt, tilt.multVec(V(0, 0, 22)), up, "bolt after lengthening")
+    # nut dragged straight onto a bolt
+    e = edge_at(single, V(100, 0, 10), 4.5)
+    bolt2, _, _ = placement.insert_on_hole(full_thread, asm, f"Single.{e}", assembly=asm)
+    doc.recompute(); asm.solve()
+    short = float(bolt2.Length)
+    nut2, jn2, _ = placement.insert_on_hole(nut_type, asm, placement.resolve_target(asm, f"{bolt2.Name}.Face2"),
+                                            assembly=asm)
+    doc.recompute(); asm.solve()
+    seated(nut2, V(100, 0, 0), V(0, 0, -1), "nut on bolt")
+    print(f"   nut on a short bolt: {short:g} -> {bolt2.Length}")
+    check(jn2 is not None and float(bolt2.Length) >= 10 + nm - 1e-6, f"nut on bolt: joint/length {bolt2.Length}")
+    check(short < 10 + nm <= float(bolt2.Length), f"short bolt was lengthened for the nut ({short} -> {bolt2.Length})")
+    seated(bolt2, V(100, 0, 10), V(0, 0, 1), "lengthened bolt stays seated")
+    # nut on the far face of a plain hole
+    e = edge_at(single, V(100, 0, 0), 4.5)
+    nut3, _, _ = placement.insert_on_hole(nut_type, asm, f"Single.{e}", assembly=asm)
+    check(nut3.Size.startswith("M8"), f"nut on hole edge: {nut3.Size}")
+    # cover on a body with a blind tapped hole: length stops inside the tapped hole
+    e = edge_at(cover, V(200, 0, 14), 4.5)
+    bolt3, _, h3 = placement.insert_on_hole(full_thread, asm, f"Cover.{e}", assembly=asm)
+    print(f"   cover on tapped body: {bolt3.Size} x {bolt3.Length} (grip {h3['depth']:.2f}, blind {h3['blind']})")
+    check(h3["blind"] and abs(h3["depth"] - 16) < 1e-4, f"tapped body grip {h3['depth']} blind {h3['blind']}")
+    check(float(bolt3.Length) <= 16 + 1e-6, f"bolt must not bottom out ({bolt3.Length})")
+except Exception:
+    failures.append("bolt mating: " + traceback.format_exc())
 App.closeDocument(doc.Name)
 
 print("\nFAILURES:", len(failures))

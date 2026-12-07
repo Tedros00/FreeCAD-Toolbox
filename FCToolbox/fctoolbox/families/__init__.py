@@ -1,7 +1,7 @@
 ﻿"""Registry of geometry generators, one per part family.
 
 A family (module or object) provides:
-    KIND: "screw", "bearing" or "washer" (decides how it mates)
+    KIND: "screw", "bearing", "washer" or "nut" (decides how it mates)
     HAS_LENGTH: whether there is a Length choice besides Size
     OPTIONS: {property name: [choices]}, passed to build() as lower-cased keys
     LABEL_PREFIX: short name used in object labels, e.g. "SHCS"
@@ -27,6 +27,9 @@ _FAMILIES = {
     "toothed_washer": "washers:toothed_washer",
     "conical_washer": "washers:conical_washer",
     "square_washer": "washers:square_washer",
+    "hex_bolt": "hex_fasteners:hex_bolt",
+    "hex_nut": "hex_fasteners:hex_nut",
+    "square_nut": "hex_fasteners:square_nut",
 }
 
 

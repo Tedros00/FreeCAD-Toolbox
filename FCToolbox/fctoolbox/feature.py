@@ -42,10 +42,10 @@ class ToolboxPart:
         add("App::PropertyString", "Designation", GROUP, "Designation")
         add("App::PropertyBool", "AutoLabel", GROUP, "Keep the label in step with the size")
         add("App::PropertyString", "MateEdge", GROUP, "Seat edge used by auto-mating")
-        if fam.KIND == "washer":
+        if fam.KIND in ("washer", "nut"):  # things can be stacked on these
             # material below the washer, so a screw dropped on it gets the right length
-            add("App::PropertyFloat", "HoleDepth", GROUP, "Depth of the hole under the washer (mm)")
-            add("App::PropertyBool", "HoleBlind", GROUP, "The hole under the washer is blind")
+            add("App::PropertyFloat", "HoleDepth", GROUP, "Depth of the hole under this part (mm)")
+            add("App::PropertyBool", "HoleBlind", GROUP, "The hole under this part is blind")
             add("App::PropertyString", "TopEdge", GROUP, "Top edge that stacked parts mate to")
             readonly += ["HoleDepth", "HoleBlind", "TopEdge"]
         for p in readonly:

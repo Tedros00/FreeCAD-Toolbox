@@ -16,6 +16,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bearing_data  # noqa: E402
 import washer_data  # noqa: E402
+import fastener_data  # noqa: E402
 
 SRC, DST = sys.argv[1], sys.argv[2]
 
@@ -131,7 +132,7 @@ def length_table(r):
         return None
     for (alt,) in src.execute(f'select distinct AltDataSource from "{cfg}"'):
         cand = resolve(r["src_prefix"], alt) if alt else None
-        if cand and re.search(r"length", cand, re.I):
+        if cand and re.search(r"length|_LD$", cand, re.I):
             return cand
     return None
 
@@ -191,6 +192,92 @@ def add_plain_sizes(pid, family, data, r, units):
     return len(out)
 
 
+def add_lengths(pid, r, scale):
+    lt = length_table(r)
+    if not lt:
+        qa.append(f"{pid}: no length table found")
+        return 0
+    ll = {c.lower(): c for c in cols(lt)}
+    lcol, tcol, scol = ll.get("length"), ll.get("thread_length"), ll.get("size")
+    if not (lcol and scol):
+        return 0
+    q = f'select "{scol}", "{lcol}", {f"{chr(34)}{tcol}{chr(34)}" if tcol else "NULL"}'
+    q += f', {chr(34) + ll["enabled"] + chr(34) if "enabled" in ll else 1} from "{lt}"'
+    count = 0
+    for s, L, b, en in src.execute(q):
+        if str(en) == "0" or num(L) is None:
+            continue
+        bmm = round(num(b) * scale, 4) if num(b) is not None else None
+        dst.execute("insert into lengths values (?,?,?,?)", (pid, str(s).strip(), round(num(L) * scale, 4), bmm))
+        count += 1
+    return count
+
+
+def rows_of(table):
+    names = [c.lower() for c in cols(table)]
+    for row in src.execute(f'select * from "{table}"'):
+        d = dict(zip(names, row))
+        if str(d.get("enabled", 1)) != "0":
+            yield d
+
+
+_iso_heads = {}
+
+
+def iso_heads():
+    """d -> (across flats, head height) from ISO 4014/4017, for tables that omit them."""
+    if not _iso_heads:
+        for name in ("ISO_DATA_BS_HBOLT4017", "ISO_DATA_BS_HBOLT4014"):
+            for d in rows_of(real(name)):
+                _iso_heads[round(num(d["diameter"]), 2)] = (num(d["width_flats"]), num(d["head_ht"]))
+    return _iso_heads
+
+
+def store_sizes(pid, rows, units):
+    """rows: [(label, base, params)]; duplicate labels get their pitch appended."""
+    seen = {}
+    for label, _, _ in rows:
+        seen[label] = seen.get(label, 0) + 1
+    used = set()
+    for j, (label, base, prm) in enumerate(rows):
+        if seen[label] > 1:
+            label = f"{label}-{25.4 / prm['pitch']:.3g}" if units == "in" else f"{label}x{prm['pitch']:g}"
+        while label in used:
+            label += "*"
+        used.add(label)
+        dst.execute("insert into sizes values (?,?,?,?,?)", (pid, label, base, j, json.dumps(prm)))
+    if not rows:
+        dst.execute("update part_types set family = null where id = ?", (pid,))
+    return len(rows)
+
+
+def add_bolt_sizes(pid, r, units):
+    rows = []
+    for d in rows_of(r["data_table"]):
+        prm = fastener_data.bolt_params(r["title"], d, IN if units == "in" else 1.0, units, num, iso_heads())
+        base = str(d.get("size")).strip()
+        if prm is None:
+            qa.append(f"{pid} {base}: incomplete dimensions, skipped")
+            continue
+        rows.append((str(d.get("size_desig") or base).strip(), base, prm))
+    return store_sizes(pid, rows, units)
+
+
+def add_nut_sizes(pid, family, r, units):
+    rows = []
+    for d in rows_of(r["data_table"]):
+        prm = fastener_data.nut_params(family, r["title"], d, IN if units == "in" else 1.0, units, num)
+        base = str(d.get("size")).strip()
+        if prm is None:
+            qa.append(f"{pid} {base}: incomplete dimensions, skipped")
+            continue
+        if prm.pop("derived", None):
+            qa.append(f"{pid} {base}: table has no nut height, derived from the diameter")
+        rows.append((str(d.get("size_desig") or base).strip(), base, prm))
+    rows.sort(key=lambda x: (x[2]["d"], -x[2]["pitch"]))  # coarse pitch first
+    return store_sizes(pid, rows, units)
+
+
 # ---------------------------------------------------------------- build destination
 if os.path.exists(DST):
     os.remove(DST)
@@ -221,6 +308,9 @@ for i, r in enumerate(catalogue):
         fam_name = bearing_data.classify(r["title"], r["data_table"], cols(r["data_table"]))
     if not fam_name and r["data_table"] and washer_data.is_washer_category(r["category"]):
         fam_name = washer_data.classify(r["title"], r["subcategory"], cols(r["data_table"]))
+    if not fam_name and r["data_table"]:
+        fam_name = fastener_data.classify(r["category"], r["subcategory"], r["title"], r["prefix"],
+                                          cols(r["data_table"]))
     units = "in" if r["prefix"] in INCH else "mm"
     pid = f"{r['prefix']}:{os.path.splitext(os.path.basename(r['template']))[0]}:{r['data_table'] or i}"
     if pid in used_ids:  # two catalogue entries sharing template and table
@@ -230,6 +320,13 @@ for i, r in enumerate(catalogue):
                 (pid, r["standard"], r["prefix"], r["category"], r["cat_order"], r["subcategory"],
                  r["title"], r["template"], fam_name, units, r["data_table"], i))
     if not fam_name:
+        continue
+    if fam_name == "hex_bolt":
+        n_sizes += add_bolt_sizes(pid, r, units)
+        n_lengths += add_lengths(pid, r, 1.0 if units == "mm" else IN)
+        continue
+    if fam_name in ("hex_nut", "square_nut"):
+        n_sizes += add_nut_sizes(pid, fam_name, r, units)
         continue
     if fam_name not in FAMILIES:
         data = bearing_data if fam_name.endswith("bearing") else washer_data
@@ -288,25 +385,7 @@ for i, r in enumerate(catalogue):
                     (pid, label, base, j, json.dumps(params)))
         n_sizes += 1
 
-    lt = length_table(r)
-    if lt:
-        lcols = cols(lt)
-        ll = {c.lower(): c for c in lcols}
-        lcol = ll.get("length")
-        tcol = ll.get("thread_length")
-        scol = ll.get("size")
-        if lcol and scol:
-            q = f'select "{scol}", "{lcol}", {f"{chr(34)}{tcol}{chr(34)}" if tcol else "NULL"}'
-            q += f', {chr(34) + ll["enabled"] + chr(34) if "enabled" in ll else 1} from "{lt}"'
-            for s, L, b, en in src.execute(q):
-                if str(en) == "0" or num(L) is None:
-                    continue
-                Lmm = round(num(L) * scale, 4)
-                bmm = round(num(b) * scale, 4) if num(b) is not None else None
-                dst.execute("insert into lengths values (?,?,?,?)", (pid, str(s).strip(), Lmm, bmm))
-                n_lengths += 1
-    else:
-        qa.append(f"{pid}: no length table found")
+    n_lengths += add_lengths(pid, r, scale)
 
 dst.execute("insert into meta values ('source', ?)", (os.path.basename(SRC),))
 dst.execute("insert into meta values ('note', 'Derived from SOLIDWORKS Toolbox data. Personal use only; do not redistribute.')")

@@ -28,7 +28,7 @@ def default_size(pid):
     fam = family_of(pid)
     if fam.KIND == "bearing":
         return fit_bearing(pid, fam.DEFAULT_D, "d")
-    return min(sizes, key=lambda s: abs(s[2]["d"] - fam.DEFAULT_D))[0]
+    return min(sizes, key=lambda s: (abs(s[2]["d"] - fam.DEFAULT_D), -(s[2].get("pitch") or 0.0)))[0]
 
 
 def default_length(pid, size):
@@ -116,10 +116,10 @@ def resolve_target(root, sub, point=None, snap=3.0):
     if root is None or not sub:
         return None
     path, elem = _split(sub)
-    washer = washer_at(root, path)
-    if washer is not None:  # anything picked on a placed washer means "stack on top of it"
-        edge = axial_edge(washer.Shape.transformed(washer.Placement.inverse().toMatrix(), True),
-                          _top(washer), 1e-4)
+    target = toolbox_at(root, path)
+    if target is not None:
+        # anything picked on a placed washer or nut means "on top of it", on a bolt "this bolt"
+        edge = getattr(target, "TopEdge", "") or (target.MateEdge if _kind(target) == "screw" else "")
         if edge:
             return path + edge
     if is_circular_edge(root, sub):
@@ -161,16 +161,117 @@ def resolve_target(root, sub, point=None, snap=3.0):
     return f"{path}Edge{best[1] + 1}"
 
 
-def washer_at(root, path):
-    """The placed Toolbox washer that `path` (subname without element) leads to, or None."""
+def toolbox_at(root, path):
+    """The placed Toolbox part that `path` (subname without element) leads to, or None."""
     try:
         obj = root.getSubObject(path, retType=1) if path else root
     except Exception:
         return None
-    if obj is not None and hasattr(obj, "PartType") and hasattr(obj, "HoleDepth"):
-        return obj
-    return None
+    return obj if obj is not None and hasattr(obj, "PartType") else None
 
+
+def _kind(obj):
+    return obj.Proxy.family(obj).KIND
+
+
+def _along_axis(root, start, down, d, limit):
+    """Circles around the axis start + t*down (0 < t <= limit) on the parts under `root`.
+
+    Returns (candidates [(t, radius, subname)], is_free(t)); is_free tells whether there is empty
+    space just past t, next to the screw."""
+    side = _perp(down) * (0.72 * d)
+    parts = []
+    for child in getattr(root, "Group", []):
+        if hasattr(child, "PartType") and _kind(child) == "screw":
+            continue
+        try:
+            shape = Part.getShape(root, child.Name + ".")
+        except Exception:
+            continue
+        if not shape.isNull() and shape.Solids:
+            parts.append((child.Name + ".", shape))
+
+    candidates = []
+    for prefix, shape in parts:
+        for i, e in enumerate(shape.Edges):
+            c = _circle(e)
+            if c is None or not 0.4 * d <= c.Radius <= 2.0 * d:
+                continue
+            centre = App.Vector(c.Center)
+            t = (centre - start).dot(down)
+            if not TOL < t <= limit + TOL or ((centre - start) - down * t).Length > 1e-3:
+                continue
+            if App.Vector(c.Axis).cross(down).Length > 1e-3:
+                continue
+            candidates.append((t, c.Radius, f"{prefix}Edge{i + 1}"))
+    candidates.sort(key=lambda c: (c[0], c[1]))
+
+    def is_free(t):
+        beyond = start + down * (t + 0.05) + side
+        return not any(s.isInside(beyond, TOL, False) for _, shape in parts for s in shape.Solids)
+
+    return candidates, is_free
+
+
+def extend_grip(root, hole, d):
+    """Follow the hole into further parts stacked on it (cover on a body, two flanges), so the
+    screw length covers the whole joint, not only the first part."""
+    first = hole.get("depth")
+    if not first or hole.get("blind") or not hasattr(root, "Group"):
+        return
+    candidates, is_free = _along_axis(root, hole["center"], hole["into"], d, 40.0 * d)
+    beyond = [c for c in candidates if c[0] >= first - TOL]
+    for t, _, _ in beyond:
+        if is_free(t):
+            hole["depth"] = max(first, t)
+            return
+    if beyond and beyond[-1][0] > first + TOL:  # ends in a blind (tapped) hole of the next part
+        hole["depth"], hole["blind"] = beyond[-1][0], True
+
+
+def bolt_exit(bolt, root, sub):
+    """Where a nut or washer goes on a placed bolt: the last face the bolt comes out of."""
+    path, _ = _split(sub)
+    pose = App.Placement(root.getSubObject(path, retType=3)) if path else bolt.Placement
+    prm = bolt.Proxy.params(bolt)[1]
+    d, length = prm["d"], float(bolt.Length)
+    start = pose.Base
+    down = pose.Rotation.multVec(App.Vector(0, 0, -1))
+    candidates, is_free = _along_axis(root, start, down, d, length)
+    for t, _, seat_sub in sorted(candidates, key=lambda c: (-c[0], c[1])):
+        if is_free(t):
+            center = start + down * t
+            break
+    else:  # nothing found: near the tip, unmated
+        center, seat_sub = start + down * max(length - d, 0.0), None
+    return {"center": center, "head_dir": down, "into": down * -1, "diameter": d, "thread": d,
+            "pitch": prm.get("pitch"), "depth": 0.0, "blind": False, "seat_sub": seat_sub}
+
+
+def lengthen_bolt(container, nut):
+    """Make a bolt long enough for the nut just put on it (as Smart Fasteners do)."""
+    base = nut.getGlobalPlacement().Base
+    axis = nut.getGlobalPlacement().Rotation.multVec(App.Vector(0, 0, 1))
+    height = _top(nut)
+    for bolt in getattr(container, "Group", []):
+        if not hasattr(bolt, "PartType") or _kind(bolt) != "screw":
+            continue
+        pose = bolt.getGlobalPlacement()
+        down = pose.Rotation.multVec(App.Vector(0, 0, -1))
+        t = (base - pose.Base).dot(down)
+        if down.dot(axis) < 0.999 or t <= 0 or ((base - pose.Base) - down * t).Length > 1e-3:
+            continue
+        need = t + height
+        if float(bolt.Length) >= need - 1e-6 or t > float(bolt.Length) + 2 * height:
+            continue
+        lens = [L for L, _ in db.lengths(bolt.PartType, bolt.Proxy.params(bolt)[0]) if L >= need - 1e-6]
+        if lens:
+            old = bolt.Length
+            bolt.Proxy.set_size_length(bolt, bolt.Size, min(lens))
+            bolt.recompute()
+            App.Console.PrintMessage(f"FCToolbox: {bolt.Label}: length {old} -> {bolt.Length} for the nut\n")
+            return bolt
+    return None
 
 def _top(washer):
     return washer.Proxy.family(washer).top_height(washer.Proxy.params(washer)[1])
@@ -191,8 +292,8 @@ def stack_on(washer, root, sub):
     pose = App.Placement(matrix)
     up = pose.Rotation.multVec(App.Vector(0, 0, 1))
     return {"center": pose.multVec(App.Vector(0, 0, top)), "head_dir": up, "into": up * -1,
-            "diameter": prm["id"], "thread": prm["d"], "depth": top + washer.HoleDepth,
-            "blind": washer.HoleBlind, "seat_sub": path + edge}
+            "diameter": prm.get("id", prm["d"]), "thread": prm["d"], "pitch": prm.get("pitch"),
+            "depth": top + washer.HoleDepth, "blind": washer.HoleBlind, "seat_sub": path + edge}
 
 
 def analyze_hole(root, sub):
@@ -416,27 +517,37 @@ def plan_on_hole(part_type_id, root, sub):
             return None, None, None
         return fit_bearing(part_type_id, seat["diameter"], "d" if seat["shaft"] else "od"), None, seat
     sizes = db.sizes(part_type_id)
-    washer = washer_at(root, _split(sub)[0])
-    if washer is not None:
-        hole = stack_on(washer, root, sub)
+    target = toolbox_at(root, _split(sub)[0])
+    if target is not None and hasattr(target, "TopEdge"):
+        hole = stack_on(target, root, sub)
+    elif target is not None and _kind(target) == "screw":
+        if fam.KIND == "screw":
+            return None, None, None
+        hole = bolt_exit(target, root, sub)
     else:
         hole = analyze_hole(root, sub)
-        if fam.KIND == "washer":
+        if fam.KIND in ("washer", "nut"):
             seat = analyze_seat(root, sub)
             if seat is not None and seat["shaft"]:  # spacer on a shaft: bore fits the shaft
                 hole = dict(seat, thread=seat["diameter"])
     if hole is None:
         return None, None, None
-    if "thread" in hole:  # stacking or on a shaft: the thread size is already known
-        size = min(sizes, key=lambda s: abs(s[2]["d"] - hole["thread"]))[0]
-    elif fam.KIND == "washer":
-        size = socket_head_cap_screw.auto_size(sizes, hole)  # the washer for the screw that fits
+    if "thread" in hole:  # stacking, on a bolt or on a shaft: the thread size is already known
+        def match(s):
+            pitch = s[2].get("pitch") or 0.0
+            return (abs(s[2]["d"] - hole["thread"]),
+                    abs(pitch - hole["pitch"]) if hole.get("pitch") else -pitch)
+
+        size = min(sizes, key=match)[0]
+    elif fam.KIND in ("washer", "nut"):
+        size = socket_head_cap_screw.auto_size(sizes, hole)  # to go with the screw that fits
     else:
         size = fam.auto_size(sizes, hole)
-    if fam.KIND == "washer":
+    if fam.KIND in ("washer", "nut"):
         return size, None, hole
     base = next(b for (lbl, b, _) in sizes if lbl == size)
     lens = db.lengths(part_type_id, base)
+    extend_grip(root, hole, next(p for (lbl, _, p) in sizes if lbl == size)["d"])
     length = auto_length(lens, hole)
     if length is None and lens:
         d = next(p for (lbl, _, p) in sizes if lbl == size)["d"]
@@ -462,8 +573,15 @@ def insert_on_hole(part_type_id, root, sub, assembly=None, size=None, length=Non
         obj.HoleBlind = bool(hole.get("blind"))
     obj.recompute()
     joint = None
-    if assembly is not None:
-        joint = add_joint(assembly, obj, root, hole.get("seat_sub") or sub)
+    seat_sub = hole.get("seat_sub", sub)
+    if assembly is not None and seat_sub:
+        joint = add_joint(assembly, obj, root, seat_sub)
+    if assembly is not None and obj.Proxy.family(obj).KIND == "nut" and lengthen_bolt(assembly, obj):
+        obj.Document.recompute()
+        try:
+            assembly.solve()
+        except Exception:
+            pass
     return obj, joint, hole
 
 
