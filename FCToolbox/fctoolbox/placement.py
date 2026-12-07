@@ -1,4 +1,4 @@
-"""Hole analysis, auto-size, placement and auto-mate for Toolbox parts.
+﻿"""Hole analysis, auto-size, placement and auto-mate for Toolbox parts.
 
 analyze_hole(root, sub): root is the selection's top object, sub its full subname ending in an
 element (e.g. "Assembly.Plate.Edge12"). All geometry is in document (global) coordinates.
@@ -8,19 +8,32 @@ import Part
 
 from . import db, families
 from .feature import make
+from .families import socket_head_cap_screw
+from .families.washers import axial_edge
 
 TOL = 1e-4
 LAST_SIZE = {}  # part type -> last size used this session (Toolbox remembers it too)
+
+
+def family_of(pid):
+    return families.get(db.part_type(pid)["family"])
 
 
 def default_size(pid):
     if pid in LAST_SIZE:
         return LAST_SIZE[pid]
     sizes = db.sizes(pid)
-    return min(sizes, key=lambda s: abs(s[2]["d"] - 6.0))[0] if sizes else None
+    if not sizes:
+        return None
+    fam = family_of(pid)
+    if fam.KIND == "bearing":
+        return fit_bearing(pid, fam.DEFAULT_D, "d")
+    return min(sizes, key=lambda s: abs(s[2]["d"] - fam.DEFAULT_D))[0]
 
 
 def default_length(pid, size):
+    if not family_of(pid).HAS_LENGTH:
+        return None
     for lbl, base, prm in db.sizes(pid):
         if lbl == size:
             lens = db.lengths(pid, base)
@@ -29,6 +42,26 @@ def default_length(pid, size):
             return round(3 * prm["d"], 1)
     return None
 
+
+def fit_bearing(pid, diameter, key):
+    """Closest bearing by bore (key "d", on a shaft) or outer diameter (key "od", in a bore).
+    Among equal fits: the size used last, else the one closest to ordinary light-series
+    proportions (family.PROPORTIONS = width / radial span, radial span / bore), which gives
+    e.g. the 40x68x15 (6008 size) for a 40 mm shaft rather than an extra-wide variant."""
+    sizes = db.sizes(pid)
+    best = min(abs(p[key] - diameter) for _, _, p in sizes)
+    same = [(label, p) for label, _, p in sizes if abs(p[key] - diameter) <= best + 1e-3]
+    last = LAST_SIZE.get(pid)
+    if any(label == last for label, _ in same):
+        return last
+    width, span = family_of(pid).PROPORTIONS
+
+    def unusual(s):
+        p = s[1]
+        radial = p["od"] - p["d"]
+        return abs(p["w"] / radial - width) + 0.5 * abs(radial / max(p["d"], 1e-6) - span)
+
+    return min(same, key=unusual)[0]
 
 def free_pose(root, sub, point):
     """Pose for a part not dropped on a hole: at the point, standing on the face under it
@@ -48,7 +81,10 @@ def free_pose(root, sub, point):
 
 
 def _circle(edge):
-    cur = getattr(edge, "Curve", None)
+    try:
+        cur = getattr(edge, "Curve", None)
+    except TypeError:  # degenerate edge (sphere pole, cone apex)
+        return None
     if cur is None or cur.TypeId != "Part::GeomCircle":
         return None
     return cur
@@ -62,9 +98,9 @@ def _split(sub):
 def is_circular_edge(root, sub):
     try:
         edge = Part.getShape(root, sub, needSubElement=True)
-    except Exception:
+        return edge.ShapeType == "Edge" and _circle(edge) is not None
+    except Exception:  # null shape: joint icons, datums and the like under the cursor
         return False
-    return edge.ShapeType == "Edge" and _circle(edge) is not None
 
 
 def resolve_target(root, sub, point=None, snap=3.0):
@@ -79,9 +115,15 @@ def resolve_target(root, sub, point=None, snap=3.0):
     """
     if root is None or not sub:
         return None
+    path, elem = _split(sub)
+    washer = washer_at(root, path)
+    if washer is not None:  # anything picked on a placed washer means "stack on top of it"
+        edge = axial_edge(washer.Shape.transformed(washer.Placement.inverse().toMatrix(), True),
+                          _top(washer), 1e-4)
+        if edge:
+            return path + edge
     if is_circular_edge(root, sub):
         return sub
-    path, elem = _split(sub)
     try:
         owner = Part.getShape(root, path)
         picked = owner.getElement(elem)
@@ -117,6 +159,40 @@ def resolve_target(root, sub, point=None, snap=3.0):
     if best is None:
         return None
     return f"{path}Edge{best[1] + 1}"
+
+
+def washer_at(root, path):
+    """The placed Toolbox washer that `path` (subname without element) leads to, or None."""
+    try:
+        obj = root.getSubObject(path, retType=1) if path else root
+    except Exception:
+        return None
+    if obj is not None and hasattr(obj, "PartType") and hasattr(obj, "HoleDepth"):
+        return obj
+    return None
+
+
+def _top(washer):
+    return washer.Proxy.family(washer).top_height(washer.Proxy.params(washer)[1])
+
+
+def stack_on(washer, root, sub):
+    """Target on top of a placed washer: same axis, seat on its top face, and the hole depth
+    below it carried up so screw lengths include the washer."""
+    path, _ = _split(sub)
+    prm = washer.Proxy.params(washer)[1]
+    top = _top(washer)
+    local = washer.Shape.transformed(washer.Placement.inverse().toMatrix(), True)
+    edge = axial_edge(local, top, 1e-4)
+    if not edge:
+        return None
+    # global pose of the washer through the selection path (assembly placements included)
+    matrix = root.getSubObject(path, retType=3) if path else washer.Placement.toMatrix()
+    pose = App.Placement(matrix)
+    up = pose.Rotation.multVec(App.Vector(0, 0, 1))
+    return {"center": pose.multVec(App.Vector(0, 0, top)), "head_dir": up, "into": up * -1,
+            "diameter": prm["id"], "thread": prm["d"], "depth": top + washer.HoleDepth,
+            "blind": washer.HoleBlind, "seat_sub": path + edge}
 
 
 def analyze_hole(root, sub):
@@ -246,17 +322,119 @@ def placement_for(hole, container=None):
     return plc
 
 
-def plan_on_hole(part_type_id, root, sub):
-    """Size, length and hole info a drop on root/sub would produce (used by preview and insert).
+def _perp(axis):
+    u = axis.cross(App.Vector(1, 0, 0))
+    if u.Length < 0.1:
+        u = axis.cross(App.Vector(0, 1, 0))
+    u.normalize()
+    return u
 
-    Returns (size, length, hole) or (None, None, None) if root/sub is not a circular edge."""
-    hole = analyze_hole(root, sub)
+
+def analyze_seat(root, sub):
+    """Where a bearing goes for a circular edge: on a shaft or inside a bore.
+
+    The part sits on the cylinder that starts at the picked edge, one face against the shoulder
+    (or bore floor) of that cylinder if it has one, otherwise flush with the picked edge."""
+    edge = Part.getShape(root, sub, needSubElement=True)
+    circ = _circle(edge)
+    if edge.ShapeType != "Edge" or circ is None:
+        return None
+    path, _ = _split(sub)
+    owner = Part.getShape(root, path)
+    C = App.Vector(circ.Center)
+    A = App.Vector(circ.Axis)
+    A.normalize()
+    r = circ.Radius
+    solid = owner
+    for s in owner.Solids:
+        if any(e.isSame(edge) or (_circle(e) is not None and (App.Vector(e.Curve.Center) - C).Length < TOL
+                                  and abs(e.Curve.Radius - r) < TOL) for e in s.Edges):
+            solid = s
+            break
+
+    def coaxial(face_axis, face_point):
+        return App.Vector(face_axis).cross(A).Length < TOL and (App.Vector(face_point) - C).cross(A).Length < TOL
+
+    def touches(face):
+        return any((c := _circle(e)) is not None and (App.Vector(c.Center) - C).Length < TOL
+                   and abs(c.Radius - r) < TOL for e in face.Edges)
+
+    def has_cylinder(radius, at):
+        return any(f.Surface.TypeId == "Part::GeomCylinder" and abs(f.Surface.Radius - radius) < TOL
+                   and coaxial(f.Surface.Axis, f.Surface.Center)
+                   and any(abs((App.Vector(v.Point) - at).dot(A)) < TOL for v in f.Vertexes)
+                   for f in owner.Faces)
+
+    # a chamfered shaft end or bore mouth: follow the cone to the cylinder behind it
+    if not has_cylinder(r, C):
+        for f in owner.Faces:
+            if f.Surface.TypeId != "Part::GeomCone" or not touches(f):
+                continue
+            for e in f.Edges:
+                c = _circle(e)
+                if c is not None and (App.Vector(c.Center) - C).Length > TOL and has_cylinder(c.Radius, App.Vector(c.Center)):
+                    C, r = App.Vector(c.Center), c.Radius
+                    break
+            else:
+                continue
+            break
+
+    up = _cyl_extent(owner, C, A, r, A)
+    down = _cyl_extent(owner, C, A, r, A * -1)
+    if up is None and down is None:
+        return None
+    e = A if (up or 0) >= (down or 0) else A * -1
+    h = max(up or 0, down or 0)
+    U = _perp(A)
+    eps = min(0.05, 0.05 * r)
+    mid = C + e * (0.5 * h)
+    shaft = solid.isInside(mid + U * (r - eps), TOL, True)
+    side = r + eps if shaft else r - eps  # where a shoulder (shaft) or floor/ledge (bore) would be
+    far = C + e * h
+    here_ledge = solid.isInside(C - e * eps + U * side, TOL, True)
+    far_ledge = solid.isInside(far + e * eps + U * side, TOL, True)
+    seat, direction = (far, e * -1) if (far_ledge and not here_ledge) else (C, e)
+
+    seat_sub = sub
+    for i, ed in enumerate(owner.Edges):
+        c = _circle(ed)
+        if c is not None and abs(c.Radius - r) < TOL and (App.Vector(c.Center) - seat).Length < TOL:
+            seat_sub = f"{path}Edge{i + 1}"
+            break
+    return {"center": seat, "head_dir": direction, "into": direction * -1, "diameter": 2 * r,
+            "shaft": shaft, "depth": h, "blind": False, "seat_sub": seat_sub}
+
+
+def plan_on_hole(part_type_id, root, sub):
+    """Size, length and target info a drop on root/sub would produce (used by preview and insert).
+
+    Returns (size, length, target) or (None, None, None) if root/sub is not a circular edge."""
+    fam = family_of(part_type_id)
+    if fam.KIND == "bearing":
+        seat = analyze_seat(root, sub)
+        if seat is None:
+            return None, None, None
+        return fit_bearing(part_type_id, seat["diameter"], "d" if seat["shaft"] else "od"), None, seat
+    sizes = db.sizes(part_type_id)
+    washer = washer_at(root, _split(sub)[0])
+    if washer is not None:
+        hole = stack_on(washer, root, sub)
+    else:
+        hole = analyze_hole(root, sub)
+        if fam.KIND == "washer":
+            seat = analyze_seat(root, sub)
+            if seat is not None and seat["shaft"]:  # spacer on a shaft: bore fits the shaft
+                hole = dict(seat, thread=seat["diameter"])
     if hole is None:
         return None, None, None
-    pt = db.part_type(part_type_id)
-    fam = families.get(pt["family"])
-    sizes = db.sizes(part_type_id)
-    size = fam.auto_size(sizes, hole)
+    if "thread" in hole:  # stacking or on a shaft: the thread size is already known
+        size = min(sizes, key=lambda s: abs(s[2]["d"] - hole["thread"]))[0]
+    elif fam.KIND == "washer":
+        size = socket_head_cap_screw.auto_size(sizes, hole)  # the washer for the screw that fits
+    else:
+        size = fam.auto_size(sizes, hole)
+    if fam.KIND == "washer":
+        return size, None, hole
     base = next(b for (lbl, b, _) in sizes if lbl == size)
     lens = db.lengths(part_type_id, base)
     length = auto_length(lens, hole)
@@ -264,7 +442,6 @@ def plan_on_hole(part_type_id, root, sub):
         d = next(p for (lbl, _, p) in sizes if lbl == size)["d"]
         length = min(lens, key=lambda lb: abs(lb[0] - 3 * d))[0]
     return size, length, hole
-
 
 def insert_on_hole(part_type_id, root, sub, assembly=None, size=None, length=None,
                    auto=True, doc=None):
@@ -280,6 +457,9 @@ def insert_on_hole(part_type_id, root, sub, assembly=None, size=None, length=Non
         length = p_len
     obj = make(part_type_id, size=size, length=length, doc=doc or root.Document, container=assembly)
     obj.Placement = placement_for(hole, assembly)
+    if hasattr(obj, "HoleDepth"):
+        obj.HoleDepth = float(hole.get("depth") or 0.0)
+        obj.HoleBlind = bool(hole.get("blind"))
     obj.recompute()
     joint = None
     if assembly is not None:
@@ -302,33 +482,31 @@ def add_joint(assembly, obj, root, sub):
     JointObject.Joint(joint, JointObject.JointTypes.index("Revolute"))
     if App.GuiUp:
         JointObject.ViewProviderJoint(joint.ViewObject)
+    direction = obj.getGlobalPlacement().Rotation.multVec(App.Vector(0, 0, 1))
     joint.Label = f"Concentric-Coincident {obj.Label}"
     joint.Reference1 = (comp, [rel, rel])
     joint.Reference2 = (obj, [obj.MateEdge, obj.MateEdge])
     obj.Document.recompute()
-    _solve_and_orient(assembly, joint, obj)
+    _solve_and_orient(assembly, joint, obj, direction)
     return joint
 
 
-def _solve_and_orient(assembly, joint, obj):
-    """Solve; if the solver seated the screw head-first into the material, flip the joint."""
+def _solve_and_orient(assembly, joint, obj, direction):
+    """Solve; if the solver turned the part round (a screw head-first into the material, a bearing
+    off the end of its shaft), flip the joint. direction: the part's intended +Z before solving,
+    kept relative to the mated component in case the solver moves that instead."""
     import UtilsAssembly
+    ref_obj = UtilsAssembly.getObject(joint.Reference1)
+    local = None
+    if ref_obj is not None and hasattr(ref_obj, "getGlobalPlacement"):
+        local = ref_obj.getGlobalPlacement().Rotation.inverted().multVec(direction)
     try:
         assembly.solve()
     except Exception:
         return
-    ref_obj = UtilsAssembly.getObject(joint.Reference1)
-    if ref_obj is None or not hasattr(ref_obj, "Shape"):
-        return
-    other = ref_obj.Shape.copy()
-    try:
-        other.Placement = ref_obj.getGlobalPlacement()
-    except Exception:
-        pass
-    # point inside the head, half a head height above the seat (local frame of the part)
-    k_mid = 0.5 * obj.Proxy.params(obj)[1]["k"]
-    head_pt = obj.getGlobalPlacement().multVec(App.Vector(0, 0, k_mid))
-    if other.isInside(head_pt, TOL, True) and hasattr(joint, "Reverse"):
+    wanted = ref_obj.getGlobalPlacement().Rotation.multVec(local) if local is not None else direction
+    now = obj.getGlobalPlacement().Rotation.multVec(App.Vector(0, 0, 1))
+    if now.dot(wanted) < 0 and hasattr(joint, "Reverse"):
         joint.Reverse = not joint.Reverse
         try:
             assembly.solve()

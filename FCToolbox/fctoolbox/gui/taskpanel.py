@@ -1,14 +1,13 @@
-"""Task panel equivalent of the Toolbox PropertyManager / Edit Toolbox Definition.
+﻿"""Task panel equivalent of the Toolbox PropertyManager / Edit Toolbox Definition.
 
 OK commits; Cancel rolls back (on insert that removes the new parts and their joints).
 When several parts were inserted at once, changes apply to all of them.
 """
 import FreeCAD as App
 import FreeCADGui as Gui
-from PySide import QtWidgets
+from PySide import QtCore, QtWidgets
 
-from .. import db
-from ..feature import THREAD_DISPLAYS
+from .. import db, families
 
 LAST = None  # most recent panel, for scripted tests
 
@@ -40,34 +39,51 @@ class ToolboxPartPanel:
         form.addRow(title)
         if len(self.objs) > 1:
             form.addRow(QtWidgets.QLabel(f"Applies to {len(self.objs)} inserted parts"))
+        self.fam = families.get(db.part_type(obj.PartType)["family"])
         self.size = QtWidgets.QComboBox()
         self.size.addItems([s[0] for s in db.sizes(obj.PartType)])
         self.size.setCurrentText(obj.Size)
-        self.length = QtWidgets.QComboBox()
-        self.thread = QtWidgets.QComboBox()
-        self.thread.addItems(THREAD_DISPLAYS)
-        self.thread.setCurrentText(obj.ThreadDisplay)
-        self.thread_len = QtWidgets.QLabel()
+        # long lists (bearings): type part of a size, e.g. "40x68", to filter
+        self.size.setEditable(True)
+        self.size.setInsertPolicy(QtWidgets.QComboBox.NoInsert)
+        completer = self.size.completer()
+        completer.setCompletionMode(QtWidgets.QCompleter.PopupCompletion)
+        completer.setFilterMode(QtCore.Qt.MatchContains)
+        self.size.setMinimumContentsLength(14)
+        self.length = self.thread_len = None
+        form.addRow("Size", self.size)
+        if self.fam.HAS_LENGTH:
+            self.length = QtWidgets.QComboBox()
+            self.thread_len = QtWidgets.QLabel()
+            form.addRow("Length (mm)", self.length)
+            form.addRow("Thread length", self.thread_len)
+        self.options = {}
+        for name, choices in self.fam.OPTIONS.items():
+            box = QtWidgets.QComboBox()
+            box.addItems(choices)
+            box.setCurrentText(getattr(obj, name))
+            form.addRow("Thread display" if name == "ThreadDisplay" else name, box)
+            self.options[name] = box
         self.desig = QtWidgets.QLabel()
         self.desig.setWordWrap(True)
-        self.autolabel = QtWidgets.QCheckBox("Name the part from size and length")
+        self.autolabel = QtWidgets.QCheckBox("Name the part from its size")
         self.autolabel.setChecked(obj.AutoLabel)
-        form.addRow("Size", self.size)
-        form.addRow("Length (mm)", self.length)
-        form.addRow("Thread length", self.thread_len)
-        form.addRow("Thread display", self.thread)
         form.addRow("Designation", self.desig)
         form.addRow(self.autolabel)
         self.form = w
         self._load_lengths()
         self._show_info()
         self.size.currentTextChanged.connect(self._size_changed)
-        self.length.currentTextChanged.connect(self._length_changed)
-        self.thread.currentTextChanged.connect(self._thread_changed)
+        if self.length is not None:
+            self.length.currentTextChanged.connect(self._length_changed)
+        for name, box in self.options.items():
+            box.currentTextChanged.connect(lambda value, n=name: self._option_changed(n, value))
         self.autolabel.toggled.connect(self._autolabel_changed)
 
     # -- helpers
     def _load_lengths(self):
+        if self.length is None:
+            return
         self._busy = True
         self.length.clear()
         self.length.addItems(list(self.obj.getEnumerationsOfProperty("Length")))
@@ -75,7 +91,8 @@ class ToolboxPartPanel:
         self._busy = False
 
     def _show_info(self):
-        self.thread_len.setText(f"{self.obj.ThreadLength.Value:g} mm")
+        if self.thread_len is not None:
+            self.thread_len.setText(f"{self.obj.ThreadLength.Value:g} mm")
         self.desig.setText(self.obj.Designation)
 
     def _apply(self, fn):
@@ -92,9 +109,9 @@ class ToolboxPartPanel:
 
     # -- slots
     def _size_changed(self, size):
-        if self._busy or not size:
-            return
-        keep = float(self.obj.Length)
+        if self._busy or self.size.findText(size) < 0:
+            return  # still typing in the filter
+        keep = float(self.obj.Length) if self.length is not None else None
         self._apply(lambda o: o.Proxy.set_size_length(o, size, keep))
         self._load_lengths()
 
@@ -103,14 +120,13 @@ class ToolboxPartPanel:
             return
         self._apply(lambda o: setattr(o, "Length", length))
 
-    def _thread_changed(self, mode):
+    def _option_changed(self, name, value):
         if self._busy:
             return
-        self._apply(lambda o: setattr(o, "ThreadDisplay", mode))
+        self._apply(lambda o: setattr(o, name, value))
 
     def _autolabel_changed(self, on):
         self._apply(lambda o: setattr(o, "AutoLabel", on))
-
     # -- task dialog API
     def getStandardButtons(self):
         return QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel

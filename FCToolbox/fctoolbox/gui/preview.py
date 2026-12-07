@@ -1,4 +1,4 @@
-"""Live 3D preview of a Toolbox part following the cursor.
+﻿"""Live 3D preview of a Toolbox part following the cursor.
 
 Over a hole (edge, seam vertex, hole wall or face near the rim) the preview snaps into the
 hole, seated, at the size and length the drop will produce, and turns green. Elsewhere it
@@ -33,11 +33,13 @@ def _mesh(pid, size, length):
     fam = families.get(pt["family"])
     base, prm = db.size_params(pid, size)
     b = None
-    for L, bb in db.lengths(pid, base):
-        if abs(L - float(length)) < 1e-9:
-            b = bb
-    shape = fam.build(prm, float(length), b, {"thread_display": "Simplified"})
-    verts, tris = shape.tessellate(max(0.01, 0.02 * prm["d"]))
+    if length is not None:
+        length = float(length)
+        for L, bb in db.lengths(pid, base):
+            if abs(L - length) < 1e-9:
+                b = bb
+    shape = fam.build(prm, length, b, {})
+    verts, tris = shape.tessellate(max(0.01, 0.01 * prm.get("od", 2 * prm["d"])))
     pts = [(v.x, v.y, v.z) for v in verts]
     idx = []
     for t in tris:

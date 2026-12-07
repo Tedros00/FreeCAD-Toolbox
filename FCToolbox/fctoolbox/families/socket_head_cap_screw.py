@@ -9,7 +9,12 @@ import math
 import FreeCAD as App
 import Part
 
+KIND = "screw"
+HAS_LENGTH = True
+OPTIONS = {"ThreadDisplay": ["Simplified", "Cosmetic"]}
 LABEL_PREFIX = "SHCS"
+DEFAULT_D = 6.0
+COLOR = (0.28, 0.28, 0.30)
 V = App.Vector
 EPS = 1e-7
 

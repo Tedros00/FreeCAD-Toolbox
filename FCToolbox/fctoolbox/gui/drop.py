@@ -1,4 +1,4 @@
-"""Drag-and-drop from the Toolbox browser into the 3D view.
+﻿"""Drag-and-drop from the Toolbox browser into the 3D view.
 
 While dragging, a transparent preview of the part follows the cursor (preview.py). Near a hole
 it snaps in, seated and auto-sized, and turns green; the hole edge is pre-highlighted.
@@ -61,9 +61,26 @@ def _target_from_event(watched, event):
         return target_at(view, view.getCursorPos())
 
 
+def _is_joint(info):
+    obj = App.getDocument(info["Document"]).getObject(info["Object"])
+    return obj is not None and (hasattr(obj, "JointType") or hasattr(obj, "ObjectToGround"))
+
+
+def _info_at(view, pos):
+    """First thing under pos that is not an assembly joint icon. Those are drawn over the parts
+    (a mated hole always has one on it), so the cursor has to look through them."""
+    info = view.getObjectInfo(pos)
+    if not info or not _is_joint(info):
+        return info
+    for other in view.getObjectsInfo(pos) or []:
+        if not _is_joint(other):
+            return other
+    return None
+
+
 def target_at(view, pos):
     """(root_obj, subname, point) at view position pos (FreeCAD view coordinates)."""
-    info = view.getObjectInfo(pos)
+    info = _info_at(view, pos)
     point = None
     try:
         point = App.Vector(*view.getPoint(*pos))

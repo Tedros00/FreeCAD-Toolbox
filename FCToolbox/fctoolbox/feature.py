@@ -1,15 +1,16 @@
-"""ToolboxPart: a Part::FeaturePython whose shape is generated from the size tables.
+﻿"""ToolboxPart: a Part::FeaturePython whose shape is generated from the size tables.
 
-Equivalent of a Toolbox component: Size / Length / Thread display are drop-downs on the object;
-changing them regenerates the shape in place and keeps assembly joints attached.
+Equivalent of a Toolbox component: Size (plus Length and display options, depending on the
+family) are drop-downs on the object; changing them regenerates the shape in place and keeps
+assembly joints attached.
 """
 import os
 
 import FreeCAD as App
 
 from . import ADDON_DIR, db, families
+from .families.washers import axial_edge
 
-THREAD_DISPLAYS = ["Simplified", "Cosmetic"]
 GROUP = "Toolbox"
 
 
@@ -23,24 +24,35 @@ class ToolboxPart:
         self.Type = "FCToolboxPart"
         self._busy = False
         pt = db.part_type(part_type_id)
+        fam = families.get(pt["family"])
         add = obj.addProperty
         add("App::PropertyString", "PartType", GROUP, "Toolbox part type id")
         add("App::PropertyString", "Standard", GROUP, "Standard")
         add("App::PropertyString", "Title", GROUP, "Part type")
         add("App::PropertyEnumeration", "Size", GROUP, "Size")
-        add("App::PropertyEnumeration", "Length", GROUP, "Length (mm)")
-        add("App::PropertyLength", "ThreadLength", GROUP, "Thread length from the size table")
-        add("App::PropertyEnumeration", "ThreadDisplay", GROUP, "Simplified or cosmetic thread")
+        readonly = ["PartType", "Standard", "Title", "Designation", "MateEdge"]
+        if fam.HAS_LENGTH:
+            add("App::PropertyEnumeration", "Length", GROUP, "Length (mm)")
+            add("App::PropertyLength", "ThreadLength", GROUP, "Thread length from the size table")
+            readonly.append("ThreadLength")
+        for name, choices in fam.OPTIONS.items():
+            add("App::PropertyEnumeration", name, GROUP, name)
+            setattr(obj, name, choices)
+            setattr(obj, name, choices[0])
         add("App::PropertyString", "Designation", GROUP, "Designation")
-        add("App::PropertyBool", "AutoLabel", GROUP, "Keep the label in step with size and length")
+        add("App::PropertyBool", "AutoLabel", GROUP, "Keep the label in step with the size")
         add("App::PropertyString", "MateEdge", GROUP, "Seat edge used by auto-mating")
-        for p in ("PartType", "Standard", "Title", "ThreadLength", "Designation", "MateEdge"):
+        if fam.KIND == "washer":
+            # material below the washer, so a screw dropped on it gets the right length
+            add("App::PropertyFloat", "HoleDepth", GROUP, "Depth of the hole under the washer (mm)")
+            add("App::PropertyBool", "HoleBlind", GROUP, "The hole under the washer is blind")
+            add("App::PropertyString", "TopEdge", GROUP, "Top edge that stacked parts mate to")
+            readonly += ["HoleDepth", "HoleBlind", "TopEdge"]
+        for p in readonly:
             obj.setEditorMode(p, 1)  # read-only
         obj.PartType = part_type_id
         obj.Standard = pt["standard"]
         obj.Title = pt["title"]
-        obj.ThreadDisplay = THREAD_DISPLAYS
-        obj.ThreadDisplay = "Simplified"
         obj.AutoLabel = True
         labels = [s[0] for s in db.sizes(part_type_id)]
         self._busy = True
@@ -48,7 +60,6 @@ class ToolboxPart:
         obj.Size = labels[0]
         self._busy = False
         self._refresh_lengths(obj)
-
     # -- persistence: keep proxy state minimal
     def dumps(self):
         return {"Type": self.Type}
@@ -66,6 +77,8 @@ class ToolboxPart:
         return base, prm
 
     def _refresh_lengths(self, obj, prefer=None):
+        if not hasattr(obj, "Length"):
+            return
         base, prm = self.params(obj)
         lens = db.lengths(obj.PartType, base) or [(round(4 * prm["d"], 1), None)]
         values = [_fmt(L) for L, _ in lens]
@@ -100,49 +113,64 @@ class ToolboxPart:
     def execute(self, obj):
         fam = self.family(obj)
         base, prm = self.params(obj)
-        L = float(obj.Length)
-        b = None
-        for LL, bb in db.lengths(obj.PartType, base):
-            if abs(LL - L) < 1e-9:
-                b = bb
-                break
-        shape = fam.build(prm, L, b, {"thread_display": obj.ThreadDisplay})
+        L = b = None
+        if fam.HAS_LENGTH:
+            L = float(obj.Length)
+            for LL, bb in db.lengths(obj.PartType, base):
+                if abs(LL - L) < 1e-9:
+                    b = bb
+                    break
+        options = {("thread_display" if n == "ThreadDisplay" else n.lower()): getattr(obj, n)
+                   for n in fam.OPTIONS}
+        shape = fam.build(prm, L, b, options)
+        # note which joints use which edge before the shape changes: FreeCAD renumbers
+        # references on its own when it does, and the numbers no longer mean the same edge
+        names = [n for n in ("MateEdge", "TopEdge") if hasattr(obj, n)]
+        used = {n: joint_refs(obj, getattr(obj, n)) for n in names}
         plc = obj.Placement
         obj.Shape = shape
         obj.Placement = plc
-        obj.ThreadLength = b if b else L
-        obj.Designation = f"{obj.Title} - {obj.Size} x {_fmt(L)}"
+        size_text = obj.Size
+        if fam.HAS_LENGTH:
+            obj.ThreadLength = b if b else L
+            size_text = f"{obj.Size} x {_fmt(L)}"
+        obj.Designation = f"{obj.Title} - {size_text}"
         if obj.AutoLabel:
-            obj.Label = f"{fam.LABEL_PREFIX} {obj.Size}x{_fmt(L)} {obj.Standard}"
-        new_edge = fam.mate_edge(shape, prm)
-        old_edge = obj.MateEdge
-        if new_edge != old_edge:
-            obj.MateEdge = new_edge
-            if old_edge and new_edge:
-                retarget_joints(obj, old_edge, new_edge)
+            short = size_text.replace(" x ", "x").split(" (")[0]
+            obj.Label = f"{fam.LABEL_PREFIX} {short} {obj.Standard}"
+        edges = {"MateEdge": fam.mate_edge(shape, prm)}
+        if "TopEdge" in names:
+            edges["TopEdge"] = axial_edge(shape, fam.top_height(prm), 1e-4)
+        for n in names:
+            setattr(obj, n, edges[n])
+            if edges[n]:
+                retarget_joints(used[n], edges[n])
 
 
-def retarget_joints(obj, old, new):
-    """Point joints that referenced obj's old seat edge at the new one after a regeneration."""
+def joint_refs(obj, edge):
+    """[(joint, property, index, prefix)] of every joint reference to obj's `edge`."""
+    found = []
+    if not edge:
+        return found
     for o in obj.Document.Objects:
         for prop in ("Reference1", "Reference2"):
-            if not hasattr(o, prop):
-                continue
-            ref = getattr(o, prop)
+            ref = getattr(o, prop, None)
             if not ref or len(ref) != 2 or not ref[1]:
                 continue
-            root, subs = ref
-            changed = False
-            new_subs = []
-            for s in subs:
-                if root is obj and s == old:
-                    s, changed = new, True
-                elif s.endswith(f"{obj.Name}.{old}"):
-                    s, changed = s[: -len(old)] + new, True
-                new_subs.append(s)
-            if changed:
-                setattr(o, prop, (root, new_subs))
+            for i, s in enumerate(ref[1]):
+                if (ref[0] is obj and s == edge) or s.endswith(f"{obj.Name}.{edge}"):
+                    found.append((o, prop, i, s[: -len(edge)]))
+    return found
 
+
+def retarget_joints(refs, new):
+    """Point the recorded joint references at the regenerated edge."""
+    for o, prop, i, prefix in refs:
+        root, subs = getattr(o, prop)
+        subs = list(subs)
+        if subs[i] != prefix + new:
+            subs[i] = prefix + new
+            setattr(o, prop, (root, subs))
 
 class ViewProviderToolboxPart:
     def __init__(self, vobj):
@@ -187,8 +215,8 @@ class ViewProviderToolboxPart:
 def make(part_type_id, size=None, length=None, doc=None, container=None, name=None):
     """Create a Toolbox part. container: Assembly/App::Part to put it in."""
     doc = doc or App.ActiveDocument or App.newDocument()
-    pt = db.part_type(part_type_id)
-    obj_name = name or families.get(pt["family"]).LABEL_PREFIX
+    fam = families.get(db.part_type(part_type_id)["family"])
+    obj_name = name or fam.LABEL_PREFIX
     if container is not None:
         obj = container.newObject("Part::FeaturePython", obj_name)
     else:
@@ -200,7 +228,7 @@ def make(part_type_id, size=None, length=None, doc=None, container=None, name=No
         obj.Proxy._refresh_lengths(obj, prefer=length)
     if App.GuiUp:
         ViewProviderToolboxPart(obj.ViewObject)
-        obj.ViewObject.ShapeAppearance = [App.Material(DiffuseColor=(0.28, 0.28, 0.30),
+        obj.ViewObject.ShapeAppearance = [App.Material(DiffuseColor=fam.COLOR,
                                                        Shininess=0.6)]
     obj.recompute()
     return obj

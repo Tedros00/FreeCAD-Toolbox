@@ -30,6 +30,8 @@ print("== generator sweep")
 n = 0
 for pid in db.ported_types():
     pt = db.part_type(pid)
+    if pt["family"] != "socket_head_cap_screw":
+        continue  # bearings and washers: test_bearings_washers.py
     fam = families.get(pt["family"])
     for label, base, prm in db.sizes(pid):
         lens = db.lengths(pid, base) or [(4 * prm["d"], None)]

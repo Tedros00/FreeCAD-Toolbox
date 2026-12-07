@@ -1,23 +1,41 @@
-"""Registry of geometry generators, one per part family.
+﻿"""Registry of geometry generators, one per part family.
 
-A family module provides:
+A family (module or object) provides:
+    KIND: "screw", "bearing" or "washer" (decides how it mates)
+    HAS_LENGTH: whether there is a Length choice besides Size
+    OPTIONS: {property name: [choices]}, passed to build() as lower-cased keys
     LABEL_PREFIX: short name used in object labels, e.g. "SHCS"
+    DEFAULT_D: nominal diameter offered when nothing else decides
+    COLOR: shape colour
     build(params, length, thread_length, options) -> Part.Shape
-        Local frame: seat (under-head) plane at z=0, axis along Z, head towards +Z.
+        Local frame: mounting/seat plane at z=0, axis along Z, body (screw head) towards +Z.
     mate_edge(shape, params) -> "EdgeN": circular edge on the seat used for auto-mating
-    auto_size(sizes, hole) -> size label   (sizes: [(label, base, params)])
+Screws also provide auto_size(sizes, hole).
 """
 from importlib import import_module
 
 _FAMILIES = {
-    "socket_head_cap_screw": "fctoolbox.families.socket_head_cap_screw",
+    "socket_head_cap_screw": "socket_head_cap_screw",
+    "ball_bearing": "bearings:ball_bearing",
+    "thrust_ball_bearing": "bearings:thrust_ball_bearing",
+    "roller_bearing": "bearings:roller_bearing",
+    "thrust_roller_bearing": "bearings:thrust_roller_bearing",
+    "tapered_roller_bearing": "bearings:tapered_roller_bearing",
+    "spherical_roller_bearing": "bearings:spherical_roller_bearing",
+    "plain_washer": "washers:plain_washer",
+    "spring_washer": "washers:spring_washer",
+    "toothed_washer": "washers:toothed_washer",
+    "conical_washer": "washers:conical_washer",
+    "square_washer": "washers:square_washer",
 }
 
 
 def get(name):
     if name not in _FAMILIES:
         raise KeyError(f"No generator for family '{name}'")
-    return import_module(_FAMILIES[name])
+    module, _, attr = _FAMILIES[name].partition(":")
+    mod = import_module(f"{__name__}.{module}")
+    return getattr(mod, attr) if attr else mod
 
 
 def available():

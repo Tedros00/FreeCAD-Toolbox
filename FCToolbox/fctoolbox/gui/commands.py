@@ -1,4 +1,4 @@
-import os
+﻿import os
 
 import FreeCAD as App
 import FreeCADGui as Gui
@@ -50,7 +50,7 @@ class EditCommand:
     def GetResources(self):
         return {"Pixmap": os.path.join(ICONS, "FCToolbox_Part.svg"),
                 "MenuText": "Edit Toolbox Definition",
-                "ToolTip": "Change size, length or thread display of the selected Toolbox part"}
+                "ToolTip": "Change the size and options of the selected Toolbox part"}
 
     def Activated(self):
         for o in Gui.Selection.getSelection():

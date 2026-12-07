@@ -1,4 +1,4 @@
-"""Build FCToolbox's own database from the copied SolidWorks Toolbox DB.
+﻿"""Build FCToolbox's own database from the copied SolidWorks Toolbox DB.
 
 * Imports the whole Toolbox catalogue (every part type, so the browser shows everything).
 * Imports sizes and lengths, normalised to mm and to one parameter vocabulary, for every
@@ -12,6 +12,10 @@ import os
 import re
 import sqlite3
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bearing_data  # noqa: E402
+import washer_data  # noqa: E402
 
 SRC, DST = sys.argv[1], sys.argv[2]
 
@@ -153,6 +157,40 @@ def thread_minor(r, base_size, pitch_src):
     return best
 
 
+def add_plain_sizes(pid, family, data, r, units):
+    """Bearings and washers have a single Size choice and no length table."""
+    dt = r["data_table"]
+    names = [c.lower() for c in cols(dt)]
+    scale = IN if units == "in" else 1.0
+    out = []
+    for row in src.execute(f'select * from "{dt}"'):
+        d = dict(zip(names, row))
+        if str(d.get("enabled", 1)) == "0":
+            continue
+        prm = data.params(family, r["title"], dt, d, scale, num)
+        if prm is None:
+            qa.append(f"{pid} {d.get('size')}: incomplete dimensions, skipped")
+            continue
+        base = str(d.get("size")).strip()
+        if "sid" in prm and not (prm["d"] + (prm["od"] - prm["d"]) / 4 < prm["sid"] < prm["od"]):
+            qa.append(f"{pid} {base}: implausible raceway diameter SID {prm['sid']} (generator derives it)")
+        if data is bearing_data:
+            key = (prm["d"], prm["od"], prm["w"], base)
+        else:
+            key = (prm["id"], prm["od"], prm["h"], base)
+        out.append((key, base, prm))
+    seen = {}
+    for j, ((bore, od, w, _), base, prm) in enumerate(sorted(out, key=lambda x: x[0])):
+        label = f"{base} ({bore:.4g}x{od:.4g}x{w:.4g})"
+        seen[label] = seen.get(label, 0) + 1
+        if seen[label] > 1:
+            label = f"{label} #{seen[label]}"
+        dst.execute("insert into sizes values (?,?,?,?,?)", (pid, label, base, j, json.dumps(prm)))
+    if not out:
+        dst.execute("update part_types set family = null where id = ?", (pid,))
+    return len(out)
+
+
 # ---------------------------------------------------------------- build destination
 if os.path.exists(DST):
     os.remove(DST)
@@ -172,18 +210,30 @@ create index lengths_idx on lengths(part_type, base_size);
 
 qa = []
 n_sizes = n_lengths = 0
+used_ids = set()
 for i, r in enumerate(catalogue):
     fam_name = None
     for fname, fdef in FAMILIES.items():
         if r["data_table"] and fdef["match"](r):
             fam_name = fname
             break
+    if not fam_name and r["data_table"] and bearing_data.is_bearing_category(r["category"]):
+        fam_name = bearing_data.classify(r["title"], r["data_table"], cols(r["data_table"]))
+    if not fam_name and r["data_table"] and washer_data.is_washer_category(r["category"]):
+        fam_name = washer_data.classify(r["title"], r["subcategory"], cols(r["data_table"]))
     units = "in" if r["prefix"] in INCH else "mm"
     pid = f"{r['prefix']}:{os.path.splitext(os.path.basename(r['template']))[0]}:{r['data_table'] or i}"
+    if pid in used_ids:  # two catalogue entries sharing template and table
+        pid = f"{pid}:{i}"
+    used_ids.add(pid)
     dst.execute("insert or replace into part_types values (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (pid, r["standard"], r["prefix"], r["category"], r["cat_order"], r["subcategory"],
                  r["title"], r["template"], fam_name, units, r["data_table"], i))
     if not fam_name:
+        continue
+    if fam_name not in FAMILIES:
+        data = bearing_data if fam_name.endswith("bearing") else washer_data
+        n_sizes += add_plain_sizes(pid, fam_name, data, r, units)
         continue
 
     fdef = FAMILIES[fam_name]

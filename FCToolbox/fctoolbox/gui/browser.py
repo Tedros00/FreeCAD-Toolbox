@@ -1,4 +1,4 @@
-"""Toolbox browser dock: Standard > Category > Sub-category > Part type, drag source."""
+﻿"""Toolbox browser dock: Standard > Category > Sub-category > Part type, drag source."""
 import os
 
 import FreeCAD as App
@@ -53,8 +53,8 @@ class BrowserWidget(QtWidgets.QWidget):
         self.tree = _Tree()
         self.hint = QtWidgets.QLabel(
             "Drag a part into the 3D view (or double-click it, then move the mouse): it follows "
-            "the cursor and snaps into holes, sized and mated. Esc cancels.\n"
-            "Double-click a placed part to change size or length.")
+            "the cursor and snaps into holes and onto shafts, sized and mated. Esc cancels.\n"
+            "Double-click a placed part to change its size.")
         self.hint.setWordWrap(True)
         self.hint.setStyleSheet("color: gray;")
         lay.addWidget(self.search)
@@ -92,7 +92,7 @@ class BrowserWidget(QtWidgets.QWidget):
                 leaf.setIcon(0, self._icon_part)
                 leaf.setFlags(QtCore.Qt.ItemIsEnabled | QtCore.Qt.ItemIsSelectable
                               | QtCore.Qt.ItemIsDragEnabled)
-                leaf.setToolTip(0, f"{r['title']}\nDrag onto a hole edge, or double-click to insert")
+                leaf.setToolTip(0, f"{r['title']}\nDrag onto a hole or shaft edge, or double-click to place")
             else:
                 leaf.setFlags(QtCore.Qt.ItemIsEnabled)
                 leaf.setForeground(0, grey)
