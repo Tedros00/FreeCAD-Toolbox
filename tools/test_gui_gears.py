@@ -58,6 +58,7 @@ def _run():
 
     part("ShaftA", shaft(0))
     part("ShaftB", shaft(60))
+    part("ShaftC", shaft(-75))
     part("House", Part.makeBox(180, 180, 10, V(130, -90, 0)).cut(Part.makeCylinder(75, 12, V(220, 0, -1))))
     doc.recompute()
     Gui.ActiveDocument.setEdit(asm)
@@ -132,6 +133,16 @@ def _run():
                        lambda s: True)
     if g3:
         check(abs(g3.OutsideDiameter - 150) < 1e-3, f"internal gear outside diameter ({g3.OutsideDiameter})")
+    close_panel()
+    g4 = drag_and_drop(type_of("crown_gear"), V(-75 + 8.35 * c, -8.35 * c, 5), "crown_drag", "crown gear on its shaft",
+                       lambda s: abs(s["placement"].Base.x + 75) < 1e-3)
+    if g4:
+        check(abs(g4.Bore - 16) < 1e-6 and "pinion axis" in g4.Designation, f"crown gear: {g4.Designation}")
+        p = taskpanel.LAST
+        p.options["PinionTeeth"].setValue(16)
+        pump(6000)
+        check(g4.PinionTeeth == 16 and g4.Shape.isValid(), "panel changes the pinion tooth count")
+        check((g4.getGlobalPlacement().Base - V(-75, 0, 5)).Length < 1e-3, "crown gear stays seated")
     close_panel()
     view.fitAll()
     pump(900)

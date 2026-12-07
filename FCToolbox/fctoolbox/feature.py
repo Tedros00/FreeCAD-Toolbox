@@ -162,6 +162,8 @@ class ToolboxPart:
             short = f"{prefix}{obj.Size} {fam.summary(prm, options)}"
             size_text = short
         obj.Designation = f"{obj.Title} - {size_text}"
+        if hasattr(fam, "note"):  # e.g. where a crown gear's pinion goes
+            obj.Designation += f" ({fam.note(prm, options)})"
         if obj.AutoLabel:
             obj.Label = f"{fam.LABEL_PREFIX} {short} {obj.Standard}"
         edges = {"MateEdge": fam.mate_edge(shape, prm)}

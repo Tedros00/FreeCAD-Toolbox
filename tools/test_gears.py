@@ -6,7 +6,7 @@ import time
 import traceback
 
 ADDON = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "FCToolbox") \
-    if "__file__" in dir() else r"C:\Users\User\Projects\FreeCAD port\FCToolbox"
+    if "__file__" in dir() else os.path.join(os.getcwd(), "FCToolbox")
 sys.path.insert(0, ADDON)
 
 import FreeCAD as App  # noqa: E402

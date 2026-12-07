@@ -281,6 +281,7 @@ def add_nut_sizes(pid, family, r, units):
 
 
 # ---------------------------------------------------------------- build destination
+os.makedirs(os.path.dirname(os.path.abspath(DST)), exist_ok=True)  # data/ is not in git
 if os.path.exists(DST):
     os.remove(DST)
 dst = sqlite3.connect(DST)
@@ -402,6 +403,17 @@ for i, r in enumerate(catalogue):
         n_sizes += 1
 
     n_lengths += add_lengths(pid, r, scale)
+
+# crown (face) gears are not in the Toolbox: one entry beside each spur gear, same module / DP list
+spurs = dst.execute("select id, standard, prefix, category, cat_order, subcategory, units, sort from part_types "
+                    "where family = 'spur_gear'").fetchall()
+for sid, standard, prefix, category, cat_order, subcategory, units, sort in spurs:
+    pid = f"{prefix}:crown_gear"
+    dst.execute("insert into part_types values (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (pid, standard, prefix, category, cat_order, subcategory, "Crown Gear (Face Gear)", "",
+                 "crown_gear", units, None, sort))
+    dst.execute("insert into sizes select ?, size, base_size, sort, params from sizes where part_type = ?", (pid, sid))
+    n_sizes += dst.execute("select count(*) from sizes where part_type = ?", (pid,)).fetchone()[0]
 
 dst.execute("insert into meta values ('source', ?)", (os.path.basename(SRC),))
 dst.execute("insert into meta values ('note', 'Derived from SOLIDWORKS Toolbox data. Personal use only; do not redistribute.')")
