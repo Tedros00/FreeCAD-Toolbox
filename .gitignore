@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.FCStd1
+*.FCBak
+
+# Derived from SOLIDWORKS Toolbox data: personal use only, never publish.
+# Copy these by hand when moving machines (or rebuild with tools/build_db.py).
+data/
+FCToolbox/data/*.sqlite
+research/inventory.csv

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
+<package format="1" xmlns="https://wiki.freecad.org/Package_Metadata">
+  <name>FCToolbox</name>
+  <description>SolidWorks-Toolbox-style standard parts library: browse, drag onto a hole edge, auto-size, auto-mate, edit size later.</description>
+  <version>0.1.0</version>
+  <date>2026-12-07</date>
+  <maintainer email="noreply@example.invalid">FCToolbox</maintainer>
+  <license file="LICENSE">LGPL-2.1-or-later</license>
+  <content>
+    <workbench>
+      <name>Toolbox</name>
+      <classname>FCToolboxWorkbench</classname>
+      <subdirectory>./</subdirectory>
+      <freecadmin>1.0.0</freecadmin>
+    </workbench>
+  </content>
+</package>
