@@ -25,8 +25,8 @@ def _coin():
     return coin
 
 
-def _mesh(pid, size, length):
-    key = (pid, size, length)
+def _mesh(pid, size, length, fields=()):
+    key = (pid, size, length, fields)
     if key in _mesh_cache:
         return _mesh_cache[key]
     pt = db.part_type(pid)
@@ -38,7 +38,10 @@ def _mesh(pid, size, length):
         for L, bb in db.lengths(pid, base):
             if abs(L - length) < 1e-9:
                 b = bb
-    shape = fam.build(prm, length, b, {})
+    options = {name.lower(): (choices[0] if kind == "enum" else default)
+               for name, kind, default, choices, _ in getattr(fam, "FIELDS", [])}
+    options.update({name.lower(): value for name, value in fields})
+    shape = fam.build(prm, length, b, options)
     verts, tris = shape.tessellate(max(0.01, 0.01 * prm.get("od", 2 * prm["d"])))
     pts = [(v.x, v.y, v.z) for v in verts]
     idx = []
@@ -74,12 +77,12 @@ class Preview:
         view.getSceneGraph().addChild(self.switch)
 
     # -- geometry / pose
-    def _set_mesh(self, size, length):
-        key = (size, length)
+    def _set_mesh(self, size, length, fields=()):
+        key = (size, length, fields)
         if key == self._mesh_key:
             return
         coin = _coin()
-        pts, idx = _mesh(self.pid, size, length)
+        pts, idx = _mesh(self.pid, size, length, fields)
         coords = coin.SoCoordinate3()
         coords.point.setValues(0, len(pts), pts)
         faces = coin.SoIndexedFaceSet()
@@ -97,6 +100,7 @@ class Preview:
     # -- public
     def update(self, root, sub, point):
         """Recompute the preview for what is under the cursor; returns the state."""
+        fields = ()
         snapped = placement.resolve_target(root, sub, point) if root is not None else None
         plan = None
         if snapped:
@@ -107,6 +111,7 @@ class Preview:
         if plan and plan[2] is not None:
             size, length, hole = plan
             plc = placement.placement_for(hole)
+            fields = tuple(sorted(hole.get("fields", {}).items()))
             self.state = {"kind": "hole", "root": root, "sub": snapped, "size": size,
                           "length": length, "placement": plc}
             self.mat.diffuseColor.setValue(*SNAP_COLOR)
@@ -121,7 +126,7 @@ class Preview:
             self.state = {"kind": "free", "root": None, "sub": None, "size": size,
                           "length": length, "placement": plc}
             self.mat.diffuseColor.setValue(*FREE_COLOR)
-        self._set_mesh(size, length)
+        self._set_mesh(size, length, fields)
         self._set_pose(plc)
         self.switch.whichChild = 0
         return self.state

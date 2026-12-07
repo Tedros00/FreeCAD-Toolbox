@@ -108,6 +108,7 @@ check(iso is not None, "ISO radial ball bearing type not found")
 cases = [
     ("shaft shoulder", shaft, V(0, 0, 10), 20, "d", 40, V(0, 0, 10), V(0, 0, 1)),
     ("chamfered shaft end", shaft, V(0, 0, 40), 19, "d", 40, V(0, 0, 10), V(0, 0, 1)),
+    ("collar outer rim", shaft, V(0, 0, 10), 25, "d", 40, V(0, 0, 10), V(0, 0, 1)),
     ("housing top rim", house, V(0, 0, 30), 34, "od", 68, V(0, 0, 10), V(0, 0, 1)),
     ("housing floor edge", house, V(0, 0, 10), 34, "od", 68, V(0, 0, 10), V(0, 0, 1)),
     ("plain bore top", plate, V(0, 0, 16), 31, "od", 62, V(0, 0, 16), V(0, 0, -1)),

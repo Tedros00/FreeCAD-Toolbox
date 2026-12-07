@@ -17,6 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bearing_data  # noqa: E402
 import washer_data  # noqa: E402
 import fastener_data  # noqa: E402
+import gear_data  # noqa: E402
 
 SRC, DST = sys.argv[1], sys.argv[2]
 
@@ -309,6 +310,8 @@ for i, r in enumerate(catalogue):
     if not fam_name and r["data_table"] and washer_data.is_washer_category(r["category"]):
         fam_name = washer_data.classify(r["title"], r["subcategory"], cols(r["data_table"]))
     if not fam_name and r["data_table"]:
+        fam_name = gear_data.classify(r["category"], r["subcategory"], r["title"])
+    if not fam_name and r["data_table"]:
         fam_name = fastener_data.classify(r["category"], r["subcategory"], r["title"], r["prefix"],
                                           cols(r["data_table"]))
     units = "in" if r["prefix"] in INCH else "mm"
@@ -320,6 +323,15 @@ for i, r in enumerate(catalogue):
                 (pid, r["standard"], r["prefix"], r["category"], r["cat_order"], r["subcategory"],
                  r["title"], r["template"], fam_name, units, r["data_table"], i))
     if not fam_name:
+        continue
+    if fam_name in gear_data.FAMILIES:
+        rows = gear_data.sizes(list(rows_of(r["data_table"])), r["prefix"], units, num)
+        for j, (label, prm) in enumerate(rows):
+            dst.execute("insert into sizes values (?,?,?,?,?)", (pid, label, label, j, json.dumps(prm)))
+        n_sizes += len(rows)
+        if f"bores:{r['prefix']}" not in {k for (k,) in dst.execute("select key from meta")}:
+            table = gear_data.bores(r["src_prefix"], real, rows_of, units, num)
+            dst.execute("insert into meta values (?, ?)", (f"bores:{r['prefix']}", json.dumps(table)))
         continue
     if fam_name == "hex_bolt":
         n_sizes += add_bolt_sizes(pid, r, units)

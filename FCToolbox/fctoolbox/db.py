@@ -1,4 +1,4 @@
-"""Read access to data/fctoolbox.sqlite (all dimensions in mm)."""
+﻿"""Read access to data/fctoolbox.sqlite (all dimensions in mm)."""
 import json
 import sqlite3
 from functools import lru_cache
@@ -66,6 +66,22 @@ def find_type(standard, title_contains):
     q = "select id from part_types where standard = ? and title like ? and family is not null"
     r = con().execute(q, (standard, f"%{title_contains}%")).fetchone()
     return r["id"] if r else None
+
+
+@lru_cache(maxsize=None)
+def bores(standard):
+    """Standard shaft diameters of a standard: [(bore, keyway width, keyway depth)] in mm."""
+    r = con().execute("select value from meta where key = ?", (f"bores:{standard}",)).fetchone()
+    return [tuple(x) for x in json.loads(r[0])] if r else []
+
+
+def keyway(standard, bore):
+    """(width, depth into the hub) for a bore, from the nearest standard shaft size."""
+    table = [b for b in bores(standard) if b[1] and b[2]]
+    if table:
+        best = min(table, key=lambda b: abs(b[0] - bore))
+        return best[1], best[2]
+    return round(0.25 * bore, 1), round(0.12 * bore, 1)
 
 
 def fmt_len(v):

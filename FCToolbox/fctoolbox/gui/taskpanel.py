@@ -51,7 +51,10 @@ class ToolboxPartPanel:
         completer.setFilterMode(QtCore.Qt.MatchContains)
         self.size.setMinimumContentsLength(14)
         self.length = self.thread_len = None
-        form.addRow("Size", self.size)
+        unit = "Size"
+        if hasattr(self.fam, "FIELDS"):
+            unit = "Diametral pitch" if "DP" in obj.Size else "Module"
+        form.addRow(unit, self.size)
         if self.fam.HAS_LENGTH:
             self.length = QtWidgets.QComboBox()
             self.thread_len = QtWidgets.QLabel()
@@ -64,6 +67,8 @@ class ToolboxPartPanel:
             box.setCurrentText(getattr(obj, name))
             form.addRow("Thread display" if name == "ThreadDisplay" else name, box)
             self.options[name] = box
+        for name, kind, default, choices, label in getattr(self.fam, "FIELDS", []):
+            form.addRow(label, self._field_widget(name, kind, choices))
         self.desig = QtWidgets.QLabel()
         self.desig.setWordWrap(True)
         self.autolabel = QtWidgets.QCheckBox("Name the part from its size")
@@ -76,11 +81,51 @@ class ToolboxPartPanel:
         self.size.currentTextChanged.connect(self._size_changed)
         if self.length is not None:
             self.length.currentTextChanged.connect(self._length_changed)
-        for name, box in self.options.items():
-            box.currentTextChanged.connect(lambda value, n=name: self._option_changed(n, value))
+        for name in self.fam.OPTIONS:  # gear field widgets are connected where they are made
+            self.options[name].currentTextChanged.connect(lambda value, n=name: self._option_changed(n, value))
         self.autolabel.toggled.connect(self._autolabel_changed)
 
     # -- helpers
+    def _field_widget(self, name, kind, choices):
+        value = getattr(self.obj, name)
+        if kind == "int":
+            box = QtWidgets.QSpinBox()
+            box.setRange(6, 1000)
+            box.setKeyboardTracking(False)
+            box.setValue(value)
+            box.valueChanged.connect(lambda v, n=name: self._option_changed(n, v))
+        elif kind == "float":
+            box = QtWidgets.QDoubleSpinBox()
+            box.setRange(0.0, 100000.0)
+            box.setDecimals(3)
+            box.setSpecialValueText("Auto")  # shown for 0
+            box.setKeyboardTracking(False)
+            box.setValue(value)
+            box.valueChanged.connect(lambda v, n=name: self._option_changed(n, v))
+        elif kind == "bore":
+            box = QtWidgets.QComboBox()
+            box.setEditable(True)
+            box.setInsertPolicy(QtWidgets.QComboBox.NoInsert)
+            box.addItem("None")
+            box.addItems([f"{b[0]:g}" for b in db.bores(db.part_type(self.obj.PartType)["prefix"])])
+            box.setCurrentText(f"{value:g}" if value else "None")
+
+            def bore_changed(text, n=name):
+                try:
+                    number = 0.0 if text == "None" else float(text)
+                except ValueError:
+                    return  # still typing
+                self._option_changed(n, number)
+
+            box.currentTextChanged.connect(bore_changed)
+        else:
+            box = QtWidgets.QComboBox()
+            box.addItems(choices)
+            box.setCurrentText(value)
+            box.currentTextChanged.connect(lambda v, n=name: self._option_changed(n, v))
+        self.options[name] = box
+        return box
+
     def _load_lengths(self):
         if self.length is None:
             return

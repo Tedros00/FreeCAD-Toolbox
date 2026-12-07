@@ -17,8 +17,8 @@ tables on this machine. Part of the SolidWorks to Fedora/FreeCAD migration.
 | Washers, with stacking under screws (136 of 163 types) | Done |
 | Hex bolts and screws (101 types) | Done |
 | Nuts (226 of 298 types) | Done |
-| Gears | Next |
-| Sprockets | After gears |
+| Gears: spur, helical, internal, rack, bevel, miter | Done |
+| Sprockets | Next |
 | Timing pulleys | To be explored |
 | Other fasteners and parts (button/countersunk heads, pins, rings, ...) | Not started |
 | Converting own SLDPRT/SLDASM files | On hold |
@@ -60,6 +60,12 @@ FCToolbox is linked into FreeCAD (`%APPDATA%\FreeCAD\v26-3\Mod\FCToolbox` is a j
    stud, or straight onto a placed bolt: the nut goes where the bolt comes out. A washer
    dropped on a bolt goes there too. A bolt too short for its nut is lengthened to the next
    standard length (a note appears in the Report view).
+   **Gears:** the Size list is the module (diametral pitch for ANSI inch). The panel also has
+   teeth, pressure angle, face width, hub, shaft diameter, keyway and, per type, helix, outside
+   diameter, mating teeth and mounting distance; "Auto" lets the Toolbox pick. Drag onto a shaft
+   and the bore is matched to it; an internal gear dropped into a bore takes the bore as its
+   outside diameter. Gears are not mated to each other: place them on shafts at the right centre
+   distance and add an Assembly gear joint if you want them to turn together.
 4. The Toolbox panel opens right after the drop: change Size, and Length / Thread display for
    screws or Detailed / Simplified for bearings (any size, even one that does not fit); OK keeps
    it, Cancel removes it. Type part of a size (e.g. `40x80`) to filter long lists.
@@ -76,6 +82,7 @@ FCToolbox is linked into FreeCAD (`%APPDATA%\FreeCAD\v26-3\Mod\FCToolbox` is a j
 | Hex bolts and screws: plain, washer face, flange, heavy, structural, fit | 101 | 1,433 |
 | Hex nuts: plain, thin, flange, slotted, castle, cap, prevailing torque | 217 | 2,801 |
 | Square nuts | 9 | 106 |
+| Gears: spur, helical, internal, rack, straight bevel gear and pinion, miter | 44 | module / DP list, any tooth count |
 | Ball bearings: radial, angular contact, instrument | 43 | 22,334 |
 | Thrust ball bearings | 18 | 3,613 |
 | Cylindrical and needle roller bearings | 56 | 21,274 |
@@ -97,14 +104,14 @@ nuts. Everything else in the Toolbox is catalogued in the browser
 
 - `FCToolbox/`: the addon
   - `fctoolbox/families/`: geometry generators (`socket_head_cap_screw.py`, `hex_fasteners.py`,
-    `bearings.py`, `washers.py`)
+    `bearings.py`, `washers.py`, `gears.py`)
   - `fctoolbox/feature.py`: the parametric part object (Size/Length drop-downs, regenerates in place)
   - `fctoolbox/placement.py`: snapping, hole/shaft analysis, stacking, auto-size/length, joints
   - `fctoolbox/gui/`: browser dock, drag-and-drop, task panel, commands
   - `data/fctoolbox.sqlite`: normalised size tables (mm); `data/data_quality.txt`
 - `data/swbrowser.sqlite`: copy of the SolidWorks Toolbox DB (`C:\SOLIDWORKS Data\lang\english\swbrowser.sldedb`)
 - `tools/`: `build_db.py` (rebuild the addon DB, with `bearing_data.py`, `washer_data.py`,
-  `fastener_data.py`),
+  `fastener_data.py`, `gear_data.py`),
   `inventory.py`, `probe_*.py`, tests
 - The size databases are not in git (SOLIDWORKS data). On a new machine copy
   `FCToolbox/data/fctoolbox.sqlite` over by hand.
@@ -119,9 +126,11 @@ nuts. Everything else in the Toolbox is catalogued in the browser
 & 'C:\Program Files\FreeCAD 26.3\bin\freecad.exe' tools\test_gui.py
 & 'C:\Program Files\FreeCAD 26.3\bin\freecad.exe' tools\test_gui_parts.py
 & 'C:\Program Files\FreeCAD 26.3\bin\freecad.exe' tools\test_gui_bolts.py
+& 'C:\Program Files\FreeCAD 26.3\bin\freecadcmd.exe' tools\test_gears.py
+& 'C:\Program Files\FreeCAD 26.3\bin\freecad.exe' tools\test_gui_gears.py
 ```
 
-Last run (2026-12-07): all five 0 failures. Screws: every shape of all 15 socket head types.
+Last run (2026-12-07): all seven 0 failures. Meshing spur and internal pairs do not overlap. Screws: every shape of all 15 socket head types.
 Washers, nuts and hex bolts: every size (bolts at one length each). Bearings: 8 sizes per type (1,280 shapes), not all 53,000. Mating tested on moved and
 rotated parts; GUI tests drive real Qt drag events and check the preview, drop and panel.
 Preview screenshots are viewport grabs (`view.saveImage` does not include the preview).
@@ -151,5 +160,10 @@ Preview screenshots are viewport grabs (`view.saveImage` does not include the pr
   (listed in `data_quality.txt`).
 - Nut threads are drawn as a bore at the minor diameter, so a nut overlaps its bolt's shank,
   as simplified threads do.
-- Next: gears, sprockets, then a look at timing pulleys.
+- Gear tooth forms are true involutes; roots are not filleted. Bevel teeth use the back-cone
+  approximation. Gear tie bars (two-gear helper parts) are not ported.
+- Helical gears treat the module as the normal module (pitch diameter = m z / cos helix); a
+  "Module is: Transverse" setting is there if that does not match your SolidWorks parts. Not
+  checked against a SolidWorks-generated gear.
+- Next: sprockets, then a look at timing pulleys.
 - Hole Wizard / Smart Fastener hole series are not covered.

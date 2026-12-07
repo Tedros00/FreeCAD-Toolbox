@@ -11,6 +11,8 @@ A family (module or object) provides:
         Local frame: mounting/seat plane at z=0, axis along Z, body (screw head) towards +Z.
     mate_edge(shape, params) -> "EdgeN": circular edge on the seat used for auto-mating
 Screws also provide auto_size(sizes, hole).
+Optional FIELDS: [(property, "int"|"float"|"enum"|"bore", default, choices, label)], editable
+values besides Size (gears), passed to build() as lower-cased option keys.
 """
 from importlib import import_module
 
@@ -30,6 +32,13 @@ _FAMILIES = {
     "hex_bolt": "hex_fasteners:hex_bolt",
     "hex_nut": "hex_fasteners:hex_nut",
     "square_nut": "hex_fasteners:square_nut",
+    "spur_gear": "gears:spur_gear",
+    "helical_gear": "gears:helical_gear",
+    "internal_gear": "gears:internal_gear",
+    "rack_gear": "gears:rack_gear",
+    "bevel_gear": "gears:bevel_gear",
+    "bevel_pinion": "gears:bevel_pinion",
+    "miter_gear": "gears:miter_gear",
 }
 
 

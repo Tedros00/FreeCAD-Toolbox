@@ -480,6 +480,23 @@ def analyze_seat(root, sub):
                 continue
             break
 
+    # a shoulder's outer rim picked while a smaller shaft rises from the same face: the part
+    # belongs on that shaft (the two edges are only a few pixels apart on screen)
+    inner = []
+    for ed in owner.Edges:
+        c = _circle(ed)
+        if c is None or c.Radius >= r - TOL or (App.Vector(c.Center) - C).Length > TOL:
+            continue
+        rise = max(_cyl_extent(owner, C, A, c.Radius, A) or 0, _cyl_extent(owner, C, A, c.Radius, A * -1) or 0)
+        if rise <= TOL:
+            continue
+        way = A if (_cyl_extent(owner, C, A, c.Radius, A) or 0) >= rise - TOL else A * -1
+        probe = C + way * (0.5 * rise) + _perp(A) * (c.Radius - min(0.05, 0.05 * c.Radius))
+        if solid.isInside(probe, TOL, True):
+            inner.append(c.Radius)
+    if inner:
+        r = max(inner)
+
     up = _cyl_extent(owner, C, A, r, A)
     down = _cyl_extent(owner, C, A, r, A * -1)
     if up is None and down is None:
@@ -506,11 +523,50 @@ def analyze_seat(root, sub):
             "shaft": shaft, "depth": h, "blind": False, "seat_sub": seat_sub}
 
 
+def plan_gear(pid, root, sub):
+    """On a shaft: bore matched to the shaft. An internal gear in a bore: outside diameter
+    matched to the bore. The module stays the last one used if it suits."""
+    seat = analyze_seat(root, sub)
+    if seat is None:
+        return None, None, None
+    fam = family_of(pid)
+    names = {f[0]: f[2] for f in fam.FIELDS}
+    teeth = names.get("Teeth") or 20
+    sizes = db.sizes(pid)
+    wanted = default_size(pid)
+    module = {label: p["m"] for label, _, p in sizes}
+    dia = seat["diameter"]
+    if "OutsideDiameter" in names:
+        if seat["shaft"]:
+            return None, None, None
+        limit = dia / (teeth + 4.0)
+        if module[wanted] > limit:
+            fitting = [label for label, m in module.items() if m <= limit]
+            wanted = max(fitting, key=module.get) if fitting else min(module, key=module.get)
+        return wanted, None, dict(seat, fields={"OutsideDiameter": round(dia, 4)})
+    if not seat["shaft"]:
+        return None, None, None
+    std = db.part_type(pid)["prefix"]
+    bores = [b[0] for b in db.bores(std)]
+    bore = min(bores, key=lambda b: abs(b - dia)) if bores else dia
+    if abs(bore - dia) > 0.02 * dia:
+        bore = round(dia, 4)  # no standard bore for this shaft
+    need = 1.35 * bore / max(teeth - 2.5, 1.0)  # leave a rim around the bore
+    if module[wanted] < need:
+        fitting = [label for label, m in module.items() if m >= need]
+        wanted = min(fitting, key=module.get) if fitting else max(module, key=module.get)
+    return wanted, None, dict(seat, fields={"Bore": bore})
+
+
 def plan_on_hole(part_type_id, root, sub):
     """Size, length and target info a drop on root/sub would produce (used by preview and insert).
 
     Returns (size, length, target) or (None, None, None) if root/sub is not a circular edge."""
     fam = family_of(part_type_id)
+    if fam.KIND == "rack":
+        return None, None, None
+    if fam.KIND == "gear":
+        return plan_gear(part_type_id, root, sub)
     if fam.KIND == "bearing":
         seat = analyze_seat(root, sub)
         if seat is None:
@@ -567,6 +623,8 @@ def insert_on_hole(part_type_id, root, sub, assembly=None, size=None, length=Non
     if auto and length is None:
         length = p_len
     obj = make(part_type_id, size=size, length=length, doc=doc or root.Document, container=assembly)
+    for name, value in hole.get("fields", {}).items():
+        setattr(obj, name, value)
     obj.Placement = placement_for(hole, assembly)
     if hasattr(obj, "HoleDepth"):
         obj.HoleDepth = float(hole.get("depth") or 0.0)

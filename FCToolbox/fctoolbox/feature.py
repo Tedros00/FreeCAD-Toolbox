@@ -39,6 +39,14 @@ class ToolboxPart:
             add("App::PropertyEnumeration", name, GROUP, name)
             setattr(obj, name, choices)
             setattr(obj, name, choices[0])
+        for name, kind, default, choices, label in getattr(fam, "FIELDS", []):
+            ptype = {"int": "App::PropertyInteger", "enum": "App::PropertyEnumeration"}.get(kind, "App::PropertyFloat")
+            add(ptype, name, GROUP, label)
+            if kind == "enum":
+                setattr(obj, name, choices)
+                setattr(obj, name, choices[0])
+            else:
+                setattr(obj, name, default)
         add("App::PropertyString", "Designation", GROUP, "Designation")
         add("App::PropertyBool", "AutoLabel", GROUP, "Keep the label in step with the size")
         add("App::PropertyString", "MateEdge", GROUP, "Seat edge used by auto-mating")
@@ -122,11 +130,19 @@ class ToolboxPart:
                     break
         options = {("thread_display" if n == "ThreadDisplay" else n.lower()): getattr(obj, n)
                    for n in fam.OPTIONS}
+        for name, _, _, _, _ in getattr(fam, "FIELDS", []):
+            options[name.lower()] = getattr(obj, name)
         shape = fam.build(prm, L, b, options)
         # note which joints use which edge before the shape changes: FreeCAD renumbers
         # references on its own when it does, and the numbers no longer mean the same edge
         names = [n for n in ("MateEdge", "TopEdge") if hasattr(obj, n)]
         used = {n: joint_refs(obj, getattr(obj, n)) for n in names}
+        for n in names:
+            # an edge number the new shape does not have would put the joint into error for a
+            # moment (gears lose edges with their teeth): park it on Edge1 until retargeted
+            old = getattr(obj, n)
+            if old and int(old[4:]) > len(shape.Edges):
+                retarget_joints(used[n], "Edge1")
         plc = obj.Placement
         obj.Shape = shape
         obj.Placement = plc
@@ -134,9 +150,13 @@ class ToolboxPart:
         if fam.HAS_LENGTH:
             obj.ThreadLength = b if b else L
             size_text = f"{obj.Size} x {_fmt(L)}"
+        short = size_text.replace(" x ", "x").split(" (")[0]
+        if hasattr(fam, "summary"):  # gears: module and tooth count
+            short = f"M{obj.Size} {fam.summary(prm, options)}" if "DP" not in obj.Size \
+                else f"{obj.Size} {fam.summary(prm, options)}"
+            size_text = short
         obj.Designation = f"{obj.Title} - {size_text}"
         if obj.AutoLabel:
-            short = size_text.replace(" x ", "x").split(" (")[0]
             obj.Label = f"{fam.LABEL_PREFIX} {short} {obj.Standard}"
         edges = {"MateEdge": fam.mate_edge(shape, prm)}
         if "TopEdge" in names:
