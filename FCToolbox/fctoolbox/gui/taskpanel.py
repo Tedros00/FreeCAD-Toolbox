@@ -7,7 +7,7 @@ import FreeCAD as App
 import FreeCADGui as Gui
 from PySide import QtCore, QtWidgets
 
-from .. import db, families
+from .. import db, families, placement
 
 LAST = None  # most recent panel, for scripted tests
 
@@ -61,6 +61,7 @@ class ToolboxPartPanel:
             form.addRow("Length (mm)", self.length)
             form.addRow("Thread length", self.thread_len)
         self.options = {}
+        self._width_box = None
         for name, choices in self.fam.OPTIONS.items():
             box = QtWidgets.QComboBox()
             box.addItems(choices)
@@ -118,6 +119,12 @@ class ToolboxPartPanel:
                 self._option_changed(n, number)
 
             box.currentTextChanged.connect(bore_changed)
+        elif kind == "width":
+            box = QtWidgets.QComboBox()
+            self._width_box = (name, box)
+            self._load_widths()
+            box.currentIndexChanged.connect(
+                lambda _, n=name, b=box: self._option_changed(n, b.currentData()))
         else:
             box = QtWidgets.QComboBox()
             box.addItems(choices)
@@ -125,6 +132,20 @@ class ToolboxPartPanel:
             box.currentTextChanged.connect(lambda v, n=name: self._option_changed(n, v))
         self.options[name] = box
         return box
+
+    def _load_widths(self):
+        """The widths made for the current size; the stored value moves to the closest one."""
+        if self._width_box is None:
+            return
+        name, box = self._width_box
+        widths = db.size_params(self.obj.PartType, self.obj.Size)[1]["widths"]
+        wanted = getattr(self.obj, name)
+        self._busy = True
+        box.clear()
+        for entry in widths:
+            box.addItem(f"{entry[0]}  ({entry[1]:.2f} mm)", entry[1])
+        box.setCurrentIndex(min(range(len(widths)), key=lambda i: abs(widths[i][1] - wanted)))
+        self._busy = False
 
     def _load_lengths(self):
         if self.length is None:
@@ -159,6 +180,7 @@ class ToolboxPartPanel:
         keep = float(self.obj.Length) if self.length is not None else None
         self._apply(lambda o: o.Proxy.set_size_length(o, size, keep))
         self._load_lengths()
+        self._load_widths()
 
     def _length_changed(self, length):
         if self._busy or not length:
@@ -177,6 +199,8 @@ class ToolboxPartPanel:
         return QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel
 
     def accept(self):
+        # the next drag offers what was settled on here, where the target does not decide
+        placement.LAST_SIZE[self.obj.PartType] = self.obj.Size
         self.doc.commitTransaction()
         self._finish()
         return True

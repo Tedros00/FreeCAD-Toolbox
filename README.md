@@ -26,6 +26,8 @@ library into an assembly is previewed, sized to the hole or shaft, and mated.
 
 ![Single, triple strand and silent chain sprockets](docs/images/sprockets.png)
 
+![XL, L and H timing belt pulleys](docs/images/pulleys.png)
+
 ## What is in the library
 
 | Group | Parts | Types |
@@ -38,6 +40,7 @@ library into an assembly is previewed, sized to the hole or shaft, and mated.
 | Gears | Spur, helical, internal, rack, bevel, miter | 44 |
 | Crown gears | Face gears matched to a spur pinion, module and diametral pitch | 7 |
 | Sprockets | Roller chain (1 to 8 strands) and silent chain | 21 |
+| Timing pulleys | Inch trapezoidal belts: MXL, XL, L, H, XH, XXH, flanged or plain | 1 |
 
 Standards include ISO, DIN, ANSI (metric and inch), JIS, GB, BSI, AS, IS, KS, MIL, SKF and
 Torrington, depending on the part.
@@ -107,7 +110,8 @@ App.getUserAppDataDir()
 | 4 | Size and options are set in the panel, confirmed with **OK** |
 | 5 | Double-clicking a placed part edits it later |
 
-**Gears, crown gears and sprockets** list the module, diametral pitch or chain number as the size.
+**Gears, crown gears, sprockets and timing pulleys** list the module, diametral pitch, chain number or
+belt section as the size.
 Teeth, face width, hub, shaft diameter, keyway and the other settings are fields in the panel;
 "Auto" lets the toolbox choose. A crown gear also takes the tooth count of the mating spur
 gear, and its designation gives the position of that pinion's axis.
@@ -126,7 +130,8 @@ FreeCAD-Toolbox/
 │   │   │   ├── bearings.py
 │   │   │   ├── gears.py
 │   │   │   ├── crown_gear.py
-│   │   │   └── sprockets.py
+│   │   │   ├── sprockets.py
+│   │   │   └── timing_pulley.py
 │   │   ├── gui/               library panel, drag and drop, preview, part panel
 │   │   ├── placement.py       fitting, stacking and joints
 │   │   ├── feature.py         the parametric part object
@@ -145,11 +150,13 @@ freecadcmd tools/test_headless.py          # socket head screws
 freecadcmd tools/test_bearings_washers.py  # bearings, washers, bolts, nuts
 freecadcmd tools/test_gears.py             # gears and sprockets (about four minutes)
 freecadcmd tools/test_crown.py             # crown gears meshing with spur gears (about thirteen minutes)
+freecadcmd tools/test_pulleys.py           # timing pulleys (about four minutes)
 freecad    tools/test_gui.py               # drag and drop in the real window
 freecad    tools/test_gui_parts.py
 freecad    tools/test_gui_bolts.py
 freecad    tools/test_gui_gears.py
 freecad    tools/test_gui_sprockets.py
+freecad    tools/test_gui_pulleys.py
 freecad    tools/make_pictures.py          # re-render the pictures above
 ```
 
@@ -158,9 +165,9 @@ The GUI tests write their log and screenshots to the folder in the `FCTB_OUT` en
 
 ## Status
 
-| Done | Next | Not started |
-|---|---|---|
-| Screws, bolts, nuts, washers, bearings, gears, crown gears, sprockets | Timing belt pulleys | Button and countersunk head screws, pins, keys, retaining rings, O-rings, structural sections |
+| Done | Not started |
+|---|---|
+| Screws, bolts, nuts, washers, bearings, gears, crown gears, sprockets, inch timing pulleys | Metric belt profiles (GT2, HTD, T, AT), button and countersunk head screws, pins, keys, retaining rings, O-rings, structural sections |
 
 ## Known limits
 
@@ -172,6 +179,7 @@ The GUI tests write their log and screenshots to the folder in the `FCTB_OUT` en
 - Gears are not mated to each other: the centre distance and an Assembly gear joint are set by hand.
 - Tooth roots are not filleted. Bevel teeth use the back-cone approximation.
 - Helical gears treat the module as the normal module; a "Transverse" setting is available.
+- Timing pulleys cover inch trapezoidal belts only. Pulleys have no set screws.
 - Bearings have no cages or seals; curved and wave washers are drawn flat.
 - Ball and roller counts come from the size tables, not manufacturer catalogues.
 - Not covered: some GB and IS bearings, tab washers, circlips, wing, round, T and clinch nuts.

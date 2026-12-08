@@ -133,6 +133,17 @@ def sprockets():
     App.closeDocument(doc.Name)
 
 
+def pulleys():
+    doc = new("Pulleys")
+    kind = dict(standard="ANSI Inch")
+    part(doc, "timing_pulley", "XL", V(0, 0, 0), Teeth=18, Bore=9.525, HubStyle="One side", **kind)
+    part(doc, "timing_pulley", "L", V(75, 0, 0), Teeth=20, Bore=15.875, Keyway="One", BeltWidth=25.4, **kind)
+    part(doc, "timing_pulley", "H", V(205, 0, 0), Teeth=24, Bore=19.05, Keyway="One", HubStyle="One side",
+         PulleyStyle="Unflanged", **kind)
+    grab(doc, "pulleys.png", 1600, 800)
+    App.closeDocument(doc.Name)
+
+
 def bolted_section():
     doc = new("Section")
     lower = Part.makeBox(50, 40, 8, V(-25, -20, 0)).cut(Part.makeCylinder(4.5, 10, V(0, 0, -1)))
@@ -220,7 +231,7 @@ def preview_and_window():
 def run():
     os.makedirs(OUT, exist_ok=True)
     log = []
-    for step in (preview_and_window, gallery, gears, crown, sprockets, bolted_section):
+    for step in (preview_and_window, gallery, gears, crown, sprockets, pulleys, bolted_section):
         try:
             step()
             log.append(f"ok {step.__name__}")

@@ -11,8 +11,9 @@ A family (module or object) provides:
         Local frame: mounting/seat plane at z=0, axis along Z, body (screw head) towards +Z.
     mate_edge(shape, params) -> "EdgeN": circular edge on the seat used for auto-mating
 Screws also provide auto_size(sizes, hole).
-Optional FIELDS: [(property, "int"|"float"|"enum"|"bore", default, choices, label)], editable
-values besides Size (gears), passed to build() as lower-cased option keys.
+Optional FIELDS: [(property, "int"|"float"|"enum"|"bore"|"width", default, choices, label)],
+editable values besides Size (gears), passed to build() as lower-cased option keys. "width" is a
+length chosen from the size's own "widths" table.
 """
 from importlib import import_module
 
@@ -43,6 +44,7 @@ _FAMILIES = {
     "roller_sprocket": "sprockets:roller_sprocket",
     "strand_sprocket": "sprockets:strand_sprocket",
     "silent_sprocket": "sprockets:silent_sprocket",
+    "timing_pulley": "timing_pulley:timing_pulley",
 }
 
 
