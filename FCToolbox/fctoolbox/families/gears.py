@@ -88,7 +88,7 @@ def _unmap(mapping, rho, real_angle):
     return real_angle / scale
 
 
-def _hub_and_bore(body, p, o, z_gear, face, root_radius):
+def _hub_and_bore(body, p, o, z_gear, face, root_radius, merge=True):
     """Add hubs, then cut the bore and keyway(s). z_gear: height of the toothed part's back."""
     style = o.get("hubstyle", "None")
     bore = o.get("bore") or 0.0
@@ -113,7 +113,7 @@ def _hub_and_bore(body, p, o, z_gear, face, root_radius):
         body = body.cut(cut)
     if body.ShapeType != "Solid" and len(body.Solids) == 1:
         body = body.Solids[0]
-    return body.removeSplitter() if style != "None" else body
+    return body.removeSplitter() if merge and style != "None" else body
 
 
 class _Gear:

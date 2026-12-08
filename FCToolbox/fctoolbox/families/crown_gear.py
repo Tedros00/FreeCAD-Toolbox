@@ -21,43 +21,54 @@ from .gears import _Gear, _hub_and_bore, outline
 V = App.Vector
 Z = V(0, 0, 1)
 O = V(0, 0, 0)
-FLOOR_POINTS = 13
+POLES = 32       # of the cubic curve through one gap section
+ROLL_STEPS = 120  # pinion positions per pinion tooth pitch
+BINS = 200        # samples across one face gear tooth pitch
 
 
 class _Cutter:
-    """The pinion as a cloud of outline points (radius, angle from its bottom tooth)."""
+    """One tooth of the pinion as a dense cloud of outline points (radius, angle from its
+    centre line)."""
 
     def __init__(self, m, zp, alpha, add, ded, backlash):
-        # longer than the real pinion by the root clearance, thicker by the backlash
-        wire, _, _ = outline(m, zp, alpha, ded, add, -backlash)
-        count = max(1200, 90 * zp)
-        self.points = [(math.hypot(q.x, q.y), math.atan2(q.y, q.x)) for q in wire.discretize(Number=count)]
+        # longer than the real pinion by the root clearance, thicker by the backlash. Its root is
+        # sunk below the face gear's tip face, so only the tooth itself ever cuts
+        wire, _, _ = outline(m, zp, alpha, ded, add + 0.25, -backlash)
+        points = []
+        for edge in wire.Edges[:len(wire.Edges) // zp]:
+            points += edge.discretize(Number=max(2, int(edge.Length / (0.006 * m)) + 1))
+        self.r = np.array([math.hypot(q.x, q.y) for q in points])
+        self.a = np.array([math.atan2(q.y, q.x) for q in points])
         self.m, self.zp = m, zp
         self.rp = m * zp / 2.0
-        self.tip = max(r for r, _ in self.points)
 
-    def section(self, Y, zg, top, floor, bins=240):
-        """Lowest height (above the pitch plane) the pinion reaches on the plane y=Y of the face
-        gear, across one tooth pitch centred on x=0. Returns [(x, height)]."""
+    def section(self, Y, zg, top, floor):
+        """Lowest height (above the pitch plane) the tooth reaches on the plane y=Y of the face
+        gear, across one tooth pitch centred on x=0. Returns arrays (x, height); where the
+        tooth never goes, the height is `top`."""
         half = Y * math.tan(math.pi / zg)
         pitch = 2 * math.pi / self.zp
-        steps = 70
-        phi = pitch * np.arange(-3 * steps, 3 * steps + 1) / steps  # roll positions
-        r = np.array([q[0] for q in self.points])
-        a = np.array([q[1] for q in self.points])
-        keep = r > self.rp - top  # only points that can ever get below the face gear's tip
-        r, a = r[keep], a[keep]
+        # only roll angles at which the tooth can be below `top` at all
+        reach = math.acos(max(-1.0, (self.rp - top) / self.r.max())) + 0.5 * pitch
+        count = int(reach / pitch * ROLL_STEPS) + 1
+        phi = pitch * np.arange(-count, count + 1) / ROLL_STEPS
+        keep = self.r > self.rp - top
+        r, a = self.r[keep], self.a[keep]
         psi = (phi * self.zp / zg)[:, None]
         angle = a[None, :] + phi[:, None]
         cos = np.cos(angle)
         height = self.rp - r[None, :] * cos
         x = (r[None, :] * np.sin(angle) - Y * np.sin(psi)) / np.cos(psi)
         inside = (height < top) & (cos > 0) & (x >= -half) & (x < half)
-        low = np.full(bins, float(top))
-        index = ((x[inside] + half) / (2 * half) * bins).astype(int).clip(0, bins - 1)
-        np.minimum.at(low, index, height[inside])
-        width = 2 * half / bins
-        return [(-half + (i + 0.5) * width, max(float(h), floor)) for i, h in enumerate(low)]
+        x, height = x[inside], np.maximum(height[inside], floor)
+        index = ((x + half) / (2 * half) * BINS).astype(int).clip(0, BINS - 1)
+        # the lowest point of every bin, at its true x (the flanks are steep)
+        order = np.lexsort((height, index))
+        lowest = order[np.unique(index[order], return_index=True)[1]]
+        xs = -half + (np.arange(BINS) + 0.5) * 2 * half / BINS
+        hs = np.full(BINS, float(top))
+        xs[index[lowest]], hs[index[lowest]] = x[lowest], height[lowest]
+        return xs, hs
 
 
 @lru_cache(maxsize=32)
@@ -65,45 +76,94 @@ def _cutter(m, zp, alpha, add, ded, backlash):
     return _Cutter(m, zp, alpha, add, ded, backlash)
 
 
+def gap_section(cutter, Y, zg, top, floor):
+    """The tooth gap at plane y=Y: (x, height) arrays from the tip face on the left, down
+    through the root and back up to the tip face on the right."""
+    xs, hs = cutter.section(Y, zg, top, floor)
+    below = hs < top - 1e-9
+    i = j = len(xs) // 2
+    if not below[i]:
+        return None
+    while i > 0 and below[i - 1]:
+        i -= 1
+    while j < len(xs) - 1 and below[j + 1]:
+        j += 1
+
+    def reach(end, inner):  # follow the flank up to the tip face
+        rise = hs[end] - hs[inner]
+        step = (top - hs[end]) * (xs[end] - xs[inner]) / rise if rise > 1e-9 else 0.0
+        return xs[end] + max(-0.05 * cutter.m, min(step, 0.05 * cutter.m))
+
+    left, right = reach(i, i + 3), reach(j, j - 3)
+    return (np.concatenate([[left], xs[i:j + 1], [right]]),
+            np.concatenate([[top], hs[i:j + 1], [top]]))
+
+
 @lru_cache(maxsize=64)
 def _radii(cutter, zg, alpha, add, ded, face_width):
     """(inner, outer) radius of the toothed ring."""
     m = cutter.m
     inner = m * zg / 2.0 * math.cos(alpha) / math.cos(math.radians(9.0))  # undercut limit
-    wanted = inner + (face_width or 7.0 * m)
-    outer, step = inner, 0.25 * m
-    while outer + step <= wanted + 1e-9:  # stop before the teeth come to a point
-        section = gap_section(cutter, outer + step, zg, add * m, -ded * m)
-        if section is None or section[3] < 0.3 * m:
-            break
-        outer += step
-    return inner, max(outer, inner + m)
+    step = 0.25 * m
 
-def gap_section(cutter, Y, zg, top, floor):
-    """(left x, right x, [(x, height)] along the gap floor, top land width) at plane y=Y."""
-    samples = cutter.section(Y, zg, top, floor)
-    centre = len(samples) // 2
-    if samples[centre][1] >= top - 1e-9:
-        return None
-    i = centre
-    while i > 0 and samples[i - 1][1] < top - 1e-9:
-        i -= 1
-    j = centre
-    while j < len(samples) - 1 and samples[j + 1][1] < top - 1e-9:
-        j += 1
-    width = samples[1][0] - samples[0][0]
-    left, right = samples[i][0] - width / 2, samples[j][0] + width / 2
-    inside = [(left, top)] + samples[i:j + 1] + [(right, top)]
+    def usable(k):  # the top land narrows outwards: stop before the teeth come to a point
+        Y = inner + k * step
+        gap = gap_section(cutter, Y, zg, add * m, -ded * m)
+        return gap is not None and 2 * Y * math.tan(math.pi / zg) - (gap[0][-1] - gap[0][0]) >= 0.3 * m
 
-    # floor points evenly spaced along the curve (not across x), so the steep flanks do not make
-    # the fitted spline overshoot
-    xs = np.array([q[0] for q in inside])
-    hs = np.array([q[1] for q in inside])
+    low, high = 0, int((face_width or 7.0 * m) / step + 1e-9)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if usable(middle):
+            low = middle
+        else:
+            high = middle - 1
+    return inner, max(inner + low * step, inner + m)
+
+
+def _knots():
+    return [0.0] * 3 + [i / (POLES - 3.0) for i in range(POLES - 2)] + [1.0] * 3
+
+
+@lru_cache(maxsize=1)
+def _basis(samples=300):
+    """Cubic B-spline basis values (samples x POLES) at evenly spaced parameters."""
+    knots = np.array(_knots())
+    t = np.clip(np.linspace(0.0, 1.0, samples), 0.0, 1.0 - 1e-12)
+    values = np.array([(t >= knots[i]) & (t < knots[i + 1]) for i in range(len(knots) - 1)], float)
+    for degree in (1, 2, 3):
+        raised = []
+        for i in range(len(knots) - 1 - degree):
+            total = 0.0 * t
+            if knots[i + degree] > knots[i]:
+                total = total + (t - knots[i]) / (knots[i + degree] - knots[i]) * values[i]
+            if knots[i + degree + 1] > knots[i + 1]:
+                total = total + ((knots[i + degree + 1] - t)
+                                 / (knots[i + degree + 1] - knots[i + 1]) * values[i + 1])
+            raised.append(total)
+        values = np.array(raised)
+    return values.T
+
+
+def gap_poles(cutter, xs, hs):
+    """Control points (POLES x 2) of a least squares curve along the gap, so every section has
+    the same structure and the lofted gap is one smooth surface."""
     run = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(xs), np.diff(hs)))])
-    at = np.linspace(0.0, run[-1], FLOOR_POINTS)
-    floor = [(float(x), float(h)) for x, h in zip(np.interp(at, run, xs), np.interp(at, run, hs))]
-    land = 2 * samples[-1][0] + width - (right - left)
-    return left, right, floor, land
+    even = np.linspace(0.0, run[-1], 121)
+    ex, eh = np.interp(even, run, xs), np.interp(even, run, hs)
+    turn = np.abs(np.diff(np.unwrap(np.arctan2(np.diff(eh), np.diff(ex)))))
+    turn = np.concatenate([[0.0], turn, [0.0]])
+    # more of the curve's parameter, and so more control points, where the profile bends
+    bend = np.minimum(0.5 * (turn[1:] + turn[:-1]), 0.6) * 0.5 * cutter.m
+    weight = np.concatenate([[0.0], np.cumsum(np.diff(even) + bend)])
+    at = np.interp(np.linspace(0.0, weight[-1], 300), weight, even)
+    points = np.stack([np.interp(at, run, xs), np.interp(at, run, hs)], axis=1)
+    basis = _basis()
+    poles = np.zeros((POLES, 2))
+    poles[0], poles[-1] = points[0], points[-1]
+    rest = points - basis[:, [0, -1]] @ poles[[0, -1]]
+    poles[1:-1] = np.linalg.lstsq(basis[:, 1:-1], rest, rcond=None)[0]
+    return poles
 
 
 class CrownGear(_Gear):
@@ -172,21 +232,16 @@ class CrownGear(_Gear):
             disc = Part.makeCylinder(outer, face, V(0, 0, hub))
             disc = disc.cut(Part.makeCylinder(inner, ded + add + 1, V(0, 0, root)))
         else:
-            ring = self.toothed_ring(p, cutter, zg, inner, outer, pitch_z, overshoot)
-            low = root - min(0.5 * m, 0.5 * back)
-            disc = Part.makeCylinder(outer, low - hub, V(0, 0, hub))
-            # inside the tooth ring the face sits at the root level
-            middle = Part.makeCylinder(inner, root - low, V(0, 0, low))
-            disc = disc.fuse([middle, ring])
-            disc = disc.Solids[0] if len(disc.Solids) == 1 else disc
-        return _hub_and_bore(disc, p, o, hub, face, inner - m)
+            disc = self.toothed_disc(p, cutter, zg, inner, outer, pitch_z, hub, overshoot)
+        # merging faces after adding the hub would damage the curved gap surfaces
+        return _hub_and_bore(disc, p, o, hub, face, inner - m, merge=False)
 
-    def toothed_ring(self, p, cutter, zg, inner, outer, pitch_z, overshoot=0.04):
-        """One tooth pitch is cut, copied round and sewn: much faster than cutting every gap."""
+    def toothed_disc(self, p, cutter, zg, inner, outer, pitch_z, hub, overshoot=0.04):
+        """One tooth pitch of the whole disc is cut, copied round and sewn: much faster than
+        cutting every gap or merging a tooth ring with a disc."""
         m = p["m"]
         add, ded = p["add"] * m, p["ded"] * m
         top, root = pitch_z + add, pitch_z - ded
-        low = root - min(0.5 * m, 0.5 * self.layout(p, {})[1])
         sections = 6
         first, last = inner - 0.35 * m, outer + 0.35 * m
         wires = []
@@ -196,24 +251,30 @@ class CrownGear(_Gear):
             section = gap_section(cutter, Y, zg, add + overshoot * m, -ded)
             if section is None:
                 break
-            left, right, profile, _ = section
+            poles = gap_poles(cutter, *section)
             # the gap must stay inside its own tooth pitch, or it reaches the sector's sides
             limit = 0.97 * Y * math.tan(math.pi / zg)
-            squeeze = min(1.0, limit / max(-left, right))
-            left, right = left * squeeze, right * squeeze
-            floor = [V(x * squeeze, Y, pitch_z + h) for x, h in profile]
-            # straight segments: a fitted spline overshoots on the steep flanks and makes
-            # self-intersecting faces
+            squeeze = min(1.0, limit / max(-poles[0, 0], poles[-1, 0]))
+            points = [V(float(x) * squeeze, Y, pitch_z + float(h)) for x, h in poles]
+            curve = Part.BSplineCurve()
+            mults = [4] + [1] * (POLES - 4) + [4]
+            curve.buildFromPolesMultsKnots(points, mults, sorted(set(_knots())), False, 3)
             high = top + m
-            corners = floor + [V(right, Y, high), V(left, Y, high), floor[0]]
-            wires.append(Part.makePolygon(corners))
+            over_right = V(points[-1].x, Y, high)
+            over_left = V(points[0].x, Y, high)
+            wires.append(Part.Wire([curve.toShape(), Part.makeLine(points[-1], over_right),
+                                    Part.makeLine(over_right, over_left),
+                                    Part.makeLine(over_left, points[0])]))
         gap = Part.makeLoft(wires, True, False)
 
         angle = 360.0 / zg
-        wedge = Part.makeCylinder(outer, top - low, V(0, 0, low), Z, angle)
-        wedge = wedge.cut(Part.makeCylinder(inner, top - low, V(0, 0, low)))
-        wedge.rotate(O, Z, 90.0 - angle / 2)  # centred on +Y, where the gap is
-        sector = wedge.cut(gap)
+        sector = Part.makeCylinder(outer, top - hub, V(0, 0, hub), Z, angle)
+        # inside the tooth ring the face sits just under the root level: exactly on it, the gap
+        # floors would only graze it and leave slivers that do not sew
+        middle = root - 0.01 * m
+        sector = sector.cut(Part.makeCylinder(inner, top - middle, V(0, 0, middle)))
+        sector.rotate(O, Z, 90.0 - angle / 2)  # centred on +Y, where the gap is
+        sector = sector.cut(gap)
 
         def is_side(face):
             for sign in (-1, 1):
@@ -223,18 +284,39 @@ class CrownGear(_Gear):
                     return True
             return False
 
-        keep = [f for f in sector.Faces if not is_side(f)]
-        faces = []
-        for i in range(zg):
-            for f in keep:
-                g = f.copy()
-                g.rotate(O, Z, angle * i)
-                faces.append(g)
+        def at_height(face, z):
+            return face.BoundBox.ZLength < 1e-6 and abs(face.BoundBox.ZMin - z) < 1e-6
+
+        keep, back, centre = [], [], []
+        for f in sector.Faces:
+            if is_side(f):
+                continue
+            # the back and the middle of the face each become one face, not zg wedges
+            to_axis = any(math.hypot(v.Point.x, v.Point.y) < 1e-6 for v in f.Vertexes)
+            if to_axis and (at_height(f, hub) or at_height(f, middle)):
+                rim = back if at_height(f, hub) else centre
+                rim += [e for e in f.Edges
+                        if all(math.hypot(v.Point.x, v.Point.y) > 1e-6 for v in e.Vertexes)]
+            else:
+                keep.append(f)
+
+        def turned(shapes):
+            for i in range(zg):
+                for one in shapes:
+                    copy = one.copy()
+                    copy.rotate(O, Z, angle * i)
+                    yield copy
+
+        faces = list(turned(keep))
+        for rim in (back, centre):
+            faces.append(Part.Face(Part.Wire(Part.sortEdges(list(turned(rim)))[0])))
         shell = Part.makeShell(faces)
         shell.sewShape()
         solid = Part.makeSolid(shell)
         if solid.Volume < 0:
             solid.reverse()
+        # the edges cut into the curved gap surface lie on it only to about this accuracy
+        solid.fixTolerance(2e-3)
         return solid
 
 

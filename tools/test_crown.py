@@ -34,6 +34,17 @@ def check(cond, msg):
     return cond
 
 
+def sound(shape):
+    """One valid solid that also passes the kernel's deeper check used before booleans."""
+    if not (shape.isValid() and len(shape.Solids) == 1 and shape.Volume > 0):
+        return False
+    try:
+        shape.check(True)
+    except Exception:
+        return False
+    return True
+
+
 def params(m, inch=False):
     return {"m": m, "d": m, "add": 1.0, "ded": 1.25, "bl": 0.02 * m, "std": "AI" if inch else "ISO"}
 
@@ -76,6 +87,26 @@ def meshing(m, zg, zp, alpha="20", rolls=6):
     return crown, worst, closest
 
 
+print("== meshing with a spur pinion")
+for m, zg, zp, alpha in ((2.0, 40, 20, "20"), (1.0, 60, 18, "20"), (2.0, 48, 16, "14.5"), (25.4 / 16, 36, 18, "20")):
+    note(f"mesh m{m:.3f} {zg}/{zp}")
+    try:
+        t0 = time.time()
+        crown, worst, closest = meshing(m, zg, zp, alpha)
+        full = crown.Volume
+        line = (f"m{m:.3f} {zg}T/{zp}T {alpha} deg: worst overlap {worst:.4f} mm^3 "
+                f"(gear {full:.0f}), closest {closest:.4f} mm, {len(crown.Faces)} faces "
+                f"[{time.time() - t0:.0f}s]")
+        print("   " + line)
+        note(line)
+        # one smooth surface per gap, not a fan of facets
+        check(len(crown.Faces) <= 8 * zg + 12, f"m{m} {zg}/{zp}: {len(crown.Faces)} faces")
+        check(worst < 0.05 * m ** 3, f"m{m} {zg}/{zp}: overlap {worst}")
+        check(closest < 0.12 * m, f"m{m} {zg}/{zp}: teeth do not touch ({closest})")
+    except Exception as e:
+        import traceback
+        failures.append(f"mesh m{m} {zg}/{zp}: {traceback.format_exc()}")
+
 print("== crown gear shapes")
 t0 = time.time()
 count = 0
@@ -85,27 +116,11 @@ for m, inch in ((0.5, False), (1.0, False), (2.0, False), (5.0, False), (25.4 / 
         note(f"shape m{m:.3f} {over}")
         try:
             shape = crown_gear.build(params(m, inch), None, None, options(crown_gear, **over))
-            check(shape.isValid() and len(shape.Solids) == 1 and shape.Volume > 0,
-                  f"m{m:.3f} {over}: invalid ({len(shape.Solids)} solids)")
+            check(sound(shape), f"m{m:.3f} {over}: invalid ({len(shape.Solids)} solids)")
             count += 1
         except Exception as e:
             failures.append(f"m{m:.3f} {over}: {type(e).__name__}: {e}")
 print(f"   {count} shapes in {time.time() - t0:.0f}s")
-
-print("== meshing with a spur pinion")
-for m, zg, zp, alpha in ((2.0, 40, 20, "20"), (1.0, 60, 18, "20"), (2.0, 48, 16, "14.5"), (25.4 / 16, 36, 18, "20")):
-    note(f"mesh m{m:.3f} {zg}/{zp}")
-    try:
-        t0 = time.time()
-        crown, worst, closest = meshing(m, zg, zp, alpha)
-        full = crown.Volume
-        print(f"   m{m:.3f} {zg}T/{zp}T {alpha} deg: worst overlap {worst:.4f} mm^3 "
-              f"(gear {full:.0f}), closest {closest:.4f} mm  [{time.time() - t0:.0f}s]")
-        check(worst < 0.05 * m ** 3, f"m{m} {zg}/{zp}: overlap {worst}")
-        check(closest < 0.12 * m, f"m{m} {zg}/{zp}: teeth do not touch ({closest})")
-    except Exception as e:
-        import traceback
-        failures.append(f"mesh m{m} {zg}/{zp}: {traceback.format_exc()}")
 
 print("== library sizes with their own backlash, across pinion tooth counts")
 t0 = time.time()
@@ -118,8 +133,11 @@ for pid, sizes in (("ISO:crown_gear", ("0.5", "1", "2", "3", "8")), ("AI:crown_g
             continue
         for zp in (12, 14, 16, 18, 20, 24):
             note(f"library {pid} {size} pinion {zp}")
-            shape = crown_gear.build(prm, None, None, options(crown_gear, pinionteeth=zp))
-            check(shape.isValid() and len(shape.Solids) == 1, f"{pid} {size} pinion {zp}: invalid")
+            try:
+                shape = crown_gear.build(prm, None, None, options(crown_gear, pinionteeth=zp))
+                check(sound(shape), f"{pid} {size} pinion {zp}: invalid")
+            except Exception as e:
+                failures.append(f"{pid} {size} pinion {zp}: {e}")
             count += 1
 print(f"   {count} shapes in {time.time() - t0:.0f}s")
 

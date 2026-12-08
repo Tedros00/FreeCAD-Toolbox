@@ -36,7 +36,7 @@ library into an assembly is previewed, sized to the hole or shaft, and mated.
 | Washers | Plain, spring, toothed, conical, square | 136 |
 | Bearings | Ball, thrust, cylindrical, needle, tapered, spherical roller | 160 |
 | Gears | Spur, helical, internal, rack, bevel, miter | 44 |
-| Crown gears (**in progress**) | Face gears matched to a spur pinion, module and diametral pitch | 7 |
+| Crown gears | Face gears matched to a spur pinion, module and diametral pitch | 7 |
 | Sprockets | Roller chain (1 to 8 strands) and silent chain | 21 |
 
 Standards include ISO, DIN, ANSI (metric and inch), JIS, GB, BSI, AS, IS, KS, MIL, SKF and
@@ -144,7 +144,7 @@ FreeCAD-Toolbox/
 freecadcmd tools/test_headless.py          # socket head screws
 freecadcmd tools/test_bearings_washers.py  # bearings, washers, bolts, nuts
 freecadcmd tools/test_gears.py             # gears and sprockets (about four minutes)
-freecadcmd tools/test_crown.py             # crown gears meshing with spur gears
+freecadcmd tools/test_crown.py             # crown gears meshing with spur gears (about thirteen minutes)
 freecad    tools/test_gui.py               # drag and drop in the real window
 freecad    tools/test_gui_parts.py
 freecad    tools/test_gui_bolts.py
@@ -160,12 +160,12 @@ The GUI tests write their log and screenshots to the folder in the `FCTB_OUT` en
 
 | Done | Next | Not started |
 |---|---|---|
-| Screws, bolts, nuts, washers, bearings, gears, sprockets | Finish crown gears, then timing belt pulleys | Button and countersunk head screws, pins, keys, retaining rings, O-rings, structural sections |
+| Screws, bolts, nuts, washers, bearings, gears, crown gears, sprockets | Timing belt pulleys | Button and countersunk head screws, pins, keys, retaining rings, O-rings, structural sections |
 
 ## Known limits
 
-- **Crown gears are still being worked on:** they are in the library but not fully tested, take
-  several seconds to build, and the tooth flanks show facet lines.
+- Crown gear teeth are generated for one pinion tooth count; a different pinion needs the setting
+  changed. Meshing is checked geometrically, not for strength or contact pattern.
 - Threads are simplified (bolts at the major diameter, nut bores at the minor diameter).
 - Countersunk seats are not detected; plain, blind and counterbored holes are.
 - A washer cannot be slipped under a screw that is already placed: the washer goes in first.

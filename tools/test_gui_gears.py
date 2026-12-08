@@ -79,6 +79,7 @@ def _run():
         md = QtCore.QMimeData()
         md.setData(browser.MIME, QtCore.QByteArray(pid.encode()))
         at = local(p3)
+        log("   cursor", (at.x(), at.y()), "in view", (gl.width(), gl.height()))
         for cls in (QtGui.QDragEnterEvent, QtGui.QDragMoveEvent):
             QtWidgets.QApplication.sendEvent(gl, cls(at, QtCore.Qt.CopyAction, md, QtCore.Qt.LeftButton,
                                                      QtCore.Qt.NoModifier))
