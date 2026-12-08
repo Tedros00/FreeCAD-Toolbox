@@ -1,8 +1,11 @@
-"""Timing belt pulleys for trapezoidal belts (MXL, XL, L, H, XH, XXH).
+"""Timing belt pulleys: trapezoidal inch belts (MXL, XL, L, H, XH, XXH) and, approximately,
+metric curved-tooth belts (GT2 and HTD).
 
-Size is the belt section; teeth, belt width, flanges, hub, bore and keyway are fields. Grooves
-have straight flanks with rounded corners, from the groove opening, depth, angle and radii of
-the size table. Local frame as for gears: mounting face at z=0, axis along Z.
+Size is the belt section; teeth, belt width, flanges, hub, bore and keyway are fields.
+Trapezoidal grooves have straight flanks with rounded corners, from the groove opening, depth,
+angle and radii of the size table. Curved-tooth grooves are a round bottom with rounded lips,
+built from the groove depth and opening only: close to the belt, not the maker's exact form.
+Local frame as for gears: mounting face at z=0, axis along Z.
 """
 import math
 
@@ -21,8 +24,59 @@ def outside_diameter(p, z):
     table = p["outside"]
     if str(z) in table:
         return table[str(z)]
-    offsets = [int(n) * p["pitch"] / math.pi - od for n, od in table.items()]
-    return z * p["pitch"] / math.pi - sum(offsets) / len(offsets)
+    offset = p.get("offset")  # twice the pitch line differential
+    if offset is None:
+        offsets = [int(n) * p["pitch"] / math.pi - od for n, od in table.items()]
+        offset = sum(offsets) / len(offsets)
+    return z * p["pitch"] / math.pi - offset
+
+
+def smallest_pulley(p):
+    return p.get("min_teeth") or min(int(n) for n in p["outside"])
+
+
+def mirrored(positive):
+    """A whole groove from its positive half (floor outwards)."""
+    flip = lambda q: V(q.x, -q.y, 0)  # noqa: E731
+    return [(item[0], *[flip(q) for q in reversed(item[1:])]) for item in reversed(positive)] + positive
+
+
+def round_groove(p, radius, half_pitch):
+    """Curved-tooth groove, as groove(): a circular bottom, straight sides where the depth
+    leaves room, and a rounded lip into the outside circle."""
+    h = p["groove_h"]
+    r = min(p["groove_w"] / 2.0, h)
+    cx = radius - h + r  # centre of the bottom circle
+    floor = V(radius - h, 0, 0)
+    lip = p["radius_top"]
+    while True:
+        x2 = (radius - lip) ** 2 - (r + lip) ** 2
+        if x2 > 0 and math.sqrt(x2) >= cx:  # lip touches the straight side
+            centre = V(math.sqrt(x2), r + lip, 0)
+            side = V(centre.x, r, 0)
+            bottom_end = V(cx, r, 0)
+        else:  # shallow groove: lip touches the bottom circle itself
+            x = ((radius - lip) ** 2 - (r + lip) ** 2 + cx * cx) / (2 * cx)
+            centre = V(x, math.sqrt(max((radius - lip) ** 2 - x * x, 0.0)), 0)
+            side = V(cx, 0, 0) + (centre - V(cx, 0, 0)) * (r / (r + lip))
+            bottom_end = side
+        on_circle = centre * (radius / (radius - lip))
+        if math.atan2(on_circle.y, on_circle.x) < 0.96 * half_pitch or lip < 0.1 * p["radius_top"]:
+            break
+        lip *= 0.8  # small pulleys: keep some tooth top between neighbouring grooves
+
+    start = floor - V(cx, 0, 0)
+    end = bottom_end - V(cx, 0, 0)
+    middle = start + end
+    bottom_mid = V(cx, 0, 0) + middle * (r / middle.Length)
+    positive = [("arc", floor, bottom_mid, bottom_end)]
+    if (side - bottom_end).Length > 1e-4:
+        positive.append(("line", bottom_end, side))
+    else:
+        side = bottom_end
+    bisect = (side - centre) + (on_circle - centre)
+    positive.append(("arc", side, centre + bisect * (lip / bisect.Length), on_circle))
+    return mirrored(positive)
 
 
 def groove(p, radius):
@@ -77,7 +131,7 @@ def outline(p, z):
     """Closed wire of the toothed section in the XY plane."""
     radius = outside_diameter(p, z) / 2.0
     pitch = 2 * math.pi / z
-    shape = groove(p, radius)
+    shape = round_groove(p, radius, pitch / 2) if p.get("profile") == "round" else groove(p, radius)
 
     def rot(q, a):
         return V(q.x * math.cos(a) - q.y * math.sin(a), q.x * math.sin(a) + q.y * math.cos(a), 0)
@@ -127,7 +181,7 @@ class TimingPulley(_Gear):
     SIZE_LABEL = "Belt section"
     SIZE_PREFIX = ""
     DEFAULT_D = 5.08  # belt pitch
-    PREFERRED = ("XL", "L")
+    PREFERRED = ("XL", "L", "2mm", "5M")
     COLOR = (0.70, 0.72, 0.76)
     FIELDS = ([("Teeth", "int", 18, None, "Number of teeth"),
                ("BeltWidth", "width", 0.0, None, "Belt width"),
@@ -135,8 +189,7 @@ class TimingPulley(_Gear):
               + _Gear.HUB + _Gear.BORE + [_Gear.DISPLAY])
 
     def teeth(self, p, o):
-        smallest = min(int(n) for n in p["outside"])  # the smallest pulley made for the belt
-        return max(smallest, int(o.get("teeth") or 18))
+        return max(smallest_pulley(p), int(o.get("teeth") or 18))
 
     def width(self, p, o):
         """[designation, belt, face flanged, face unflanged] closest to the chosen belt width."""

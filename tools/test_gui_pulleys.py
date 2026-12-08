@@ -58,6 +58,7 @@ def _run():
 
     part("ShaftA", shaft(0))
     part("ShaftB", shaft(70))
+    part("ShaftC", shaft(-60))
     doc.recompute()
     Gui.ActiveDocument.setEdit(asm)
     pump(500)
@@ -105,7 +106,8 @@ def _run():
             taskpanel.LAST.accept()
             pump(300)
 
-    pid = next(p for p in db.ported_types() if db.part_type(p)["family"] == "timing_pulley")
+    pid = next(p for p in db.ported_types()
+               if db.part_type(p)["family"] == "timing_pulley" and db.part_type(p)["standard"] == "ANSI Inch")
     c = 0.7071
     g1 = drag_and_drop(pid, V(6.7 * c, -6.7 * c, 5), "pulley_drag", "on the 12.7 mm shaft",
                        lambda s: abs(s["placement"].Base.z - 5) < 1e-3)
@@ -142,6 +144,19 @@ def _run():
                        lambda s: abs(s["placement"].Base.x - 70) < 1e-3)
     if g2:
         check(g2.Size == "L", f"the last belt section is remembered ({g2.Size})")
+    close_panel()
+    g3 = drag_and_drop("metric:timing_pulley_gt2", V(-60 + 6.7 * c, -6.7 * c, 5), "gt2_drag", "GT2 on the third shaft",
+                       lambda s: abs(s["placement"].Base.x + 60) < 1e-3)
+    if g3:
+        p = taskpanel.LAST
+        widths = p.options["BeltWidth"]
+        check(g3.Size == "2mm" and abs(g3.Bore - 12.7) < 1e-6, f"GT2 2mm, bore {g3.Bore}")
+        check([widths.itemText(i)[:1] for i in range(widths.count())] == ["6", "9"], "GT2 2mm widths")
+        p.options["Teeth"].setValue(40)
+        widths.setCurrentIndex(1)
+        pump(1500)
+        check(g3.Teeth == 40 and abs(g3.BeltWidth - 9) < 1e-6 and g3.Shape.isValid(), f"GT2 panel edits ({g3.Label})")
+        check((g3.getGlobalPlacement().Base - V(-60, 0, 5)).Length < 1e-3, "GT2 pulley stays seated")
     close_panel()
     view.fitAll()
     pump(900)

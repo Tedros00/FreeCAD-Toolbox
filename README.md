@@ -26,7 +26,7 @@ library into an assembly is previewed, sized to the hole or shaft, and mated.
 
 ![Single, triple strand and silent chain sprockets](docs/images/sprockets.png)
 
-![XL, L and H timing belt pulleys](docs/images/pulleys.png)
+![Inch, GT2 and HTD timing belt pulleys](docs/images/pulleys.png)
 
 ## What is in the library
 
@@ -40,7 +40,7 @@ library into an assembly is previewed, sized to the hole or shaft, and mated.
 | Gears | Spur, helical, internal, rack, bevel, miter | 44 |
 | Crown gears | Face gears matched to a spur pinion, module and diametral pitch | 7 |
 | Sprockets | Roller chain (1 to 8 strands) and silent chain | 21 |
-| Timing pulleys | Inch trapezoidal belts: MXL, XL, L, H, XH, XXH, flanged or plain | 1 |
+| Timing pulleys | Inch belts MXL to XXH; GT2 and HTD (approximate); flanged or plain | 3 |
 
 Standards include ISO, DIN, ANSI (metric and inch), JIS, GB, BSI, AS, IS, KS, MIL, SKF and
 Torrington, depending on the part.
@@ -167,7 +167,7 @@ The GUI tests write their log and screenshots to the folder in the `FCTB_OUT` en
 
 | Done | Not started |
 |---|---|
-| Screws, bolts, nuts, washers, bearings, gears, crown gears, sprockets, inch timing pulleys | Metric belt profiles (GT2, HTD, T, AT), button and countersunk head screws, pins, keys, retaining rings, O-rings, structural sections |
+| Screws, bolts, nuts, washers, bearings, gears, crown gears, sprockets, timing pulleys | T and AT belt profiles, HTD 14M, button and countersunk head screws, pins, keys, retaining rings, O-rings, structural sections |
 
 ## Known limits
 
@@ -179,13 +179,17 @@ The GUI tests write their log and screenshots to the folder in the `FCTB_OUT` en
 - Gears are not mated to each other: the centre distance and an Assembly gear joint are set by hand.
 - Tooth roots are not filleted. Bevel teeth use the back-cone approximation.
 - Helical gears treat the module as the normal module; a "Transverse" setting is available.
-- Timing pulleys cover inch trapezoidal belts only. Pulleys have no set screws.
+- **GT2 and HTD pulleys are approximate:** the groove is drawn from its depth and opening, not the
+  belt maker's exact form. Suitable for design and 3D printing; to be checked before ordering
+  machined pulleys. Flange sizes, face widths and the GT2 3 mm and 5 mm belt widths are estimates.
+- Pulleys have no set screws.
 - Bearings have no cages or seals; curved and wave washers are drawn flat.
 - Ball and roller counts come from the size tables, not manufacturer catalogues.
 - Not covered: some GB and IS bearings, tab washers, circlips, wing, round, T and clinch nuts.
 
 ## Data and trademarks
 
-No vendor data is included. Dimensions come from a locally supplied database and are never
-distributed with this project; that database remains subject to its own licence. SOLIDWORKS is a trademark of Dassault Systèmes. This project is
+No Toolbox data is included. Those dimensions come from a locally supplied database and are never
+distributed with this project; that database remains subject to its own licence. The few GT2 and
+HTD figures in `tools/pulley_data.py` were collected from public sources, listed there. SOLIDWORKS is a trademark of Dassault Systèmes; GT2 and HTD are belt profiles of Gates Corporation. This project is
 not affiliated with or endorsed by them.

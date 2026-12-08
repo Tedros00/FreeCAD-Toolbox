@@ -42,8 +42,8 @@ def sound(shape):
 
 
 found = [p for p in db.ported_types() if db.part_type(p)["family"] == "timing_pulley"]
-check(len(found) == 1, f"one timing pulley entry in the library ({found})")
-pid = found[0]
+check(len(found) == 3, f"inch, GT2 and HTD pulley entries in the library ({found})")
+pid = next(p for p in found if db.part_type(p)["standard"] == "ANSI Inch")
 sizes = db.sizes(pid)
 check([s[0] for s in sizes] == ["MXL", "XL", "L", "H", "XH", "XXH"], f"belt sections {[s[0] for s in sizes]}")
 
@@ -106,6 +106,47 @@ for label, _, p in sizes:
     check(0 < pitch_dia - 2 * r < 0.45 * p["pitch"], f"{label}: pitch line offset {pitch_dia - 2 * r}")
 print("   checked")
 
+print("== metric GT2 and HTD")
+GT2, HTD = "metric:timing_pulley_gt2", "metric:timing_pulley_htd"
+check([s[0] for s in db.sizes(GT2)] == ["2mm", "3mm", "5mm"] and [s[0] for s in db.sizes(HTD)] == ["3M", "5M", "8M"],
+      "metric sections")
+# outside diameters printed in the supplier charts (GT2: the worked example for 20 teeth)
+for part, label, z, od in ((GT2, "2mm", 20, 12.224), (HTD, "3M", 20, 18.34), (HTD, "3M", 72, 67.99),
+                           (HTD, "5M", 24, 37.05), (HTD, "5M", 60, 94.35), (HTD, "8M", 20, 49.56),
+                           (HTD, "8M", 30, 75.13), (HTD, "8M", 48, 120.86)):
+    got = outside_diameter(db.size_params(part, label)[1], z)
+    check(abs(got - od) < 0.012, f"{label} {z}T outside diameter {got:.3f}, chart {od}")
+t0, count = time.time(), 0
+for part in (GT2, HTD):
+    for label, _, p in db.sizes(part):
+        low = p["min_teeth"]
+        for z in (low, low + 1, 20, 30, 48, 90):
+            for over in ({}, {"pulleystyle": "Unflanged"}) if z in (low, 30) else ({},):
+                try:
+                    shape = timing_pulley.build(p, None, None, options(teeth=z, **over))
+                    check(sound(shape), f"{label} {z}T {over}: invalid")
+                    count += 1
+                except Exception as e:
+                    failures.append(f"{label} {z}T {over}: {type(e).__name__}: {e}")
+            # the groove has its depth, and there is tooth top left between grooves
+            shape = timing_pulley.build(p, None, None, options(teeth=z, pulleystyle="Unflanged"))
+            r, h = outside_diameter(p, z) / 2, p["groove_h"]
+            mid = shape.BoundBox.ZLength / 2
+
+            def solid(radius, angle):
+                return shape.isInside(V(radius * math.cos(angle), radius * math.sin(angle), mid), 1e-7, False)
+
+            check(not solid(r - 0.95 * h, 0) and solid(r - 1.05 * h, 0), f"{label} {z}T: groove depth")
+            check(solid(r - 0.004 * h, math.pi / z), f"{label} {z}T: no tooth top between grooves")
+            half = 0.4 * min(p["groove_w"] / 2, h)  # inside the groove near its floor and sides
+            check(not solid(r - 0.5 * h, half / r), f"{label} {z}T: groove too narrow")
+        bore = round(0.4 * (outside_diameter(p, 40) - 2 * p["groove_h"]), 1)
+        shape = timing_pulley.build(p, None, None, options(teeth=40, bore=bore, keyway="One", hubstyle="One side",
+                                                          beltwidth=p["widths"][-1][1]))
+        check(sound(shape), f"{label} hub and keyway: invalid")
+        count += 1
+print(f"   {count} shapes in {time.time() - t0:.0f}s")
+
 print("== on a shaft")
 doc = App.newDocument("Pulleys")
 plate = doc.addObject("Part::Feature", "Shaft")
@@ -130,6 +171,16 @@ free.Teeth = 10  # fewer than any H pulley has
 free.BeltWidth = 30.0
 doc.recompute()
 check("14T" in free.Designation and "100" in free.Designation, f"clamped teeth and nearest width: {free.Designation}")
+
+for part, label in ((GT2, "2mm"), (HTD, "5M")):
+    size, _, target = placement.plan_on_hole(part, plate, rim)
+    check(size == label and target and abs(target["fields"]["Bore"] - 12.7) < 1e-6,
+          f"shaft plan {part}: {size} {target and target.get('fields')}")
+    obj = placement.insert_on_hole(part, plate, rim, doc=doc)[0]
+    doc.recompute()
+    check(obj.Shape.isValid() and obj.Label.startswith("Pulley ") and "outside dia" in obj.Designation,
+          f"{obj.Label} | {obj.Designation}")
+    print("  ", obj.Label, "|", obj.Designation)
 
 print("\nFAILURES:", len(failures))
 for f in failures[:20]:

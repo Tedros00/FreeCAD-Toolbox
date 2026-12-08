@@ -140,7 +140,12 @@ def pulleys():
     part(doc, "timing_pulley", "L", V(75, 0, 0), Teeth=20, Bore=15.875, Keyway="One", BeltWidth=25.4, **kind)
     part(doc, "timing_pulley", "H", V(205, 0, 0), Teeth=24, Bore=19.05, Keyway="One", HubStyle="One side",
          PulleyStyle="Unflanged", **kind)
-    grab(doc, "pulleys.png", 1600, 800)
+    metric = dict(standard="Metric Belts")
+    part(doc, "timing_pulley", "2mm", V(0, 95, 0), Teeth=20, Bore=5.0, HubStyle="One side", title="GT2", **metric)
+    part(doc, "timing_pulley", "5M", V(75, 95, 0), Teeth=30, Bore=12.0, Keyway="One", title="HTD", **metric)
+    part(doc, "timing_pulley", "8M", V(215, 150, 0), Teeth=32, Bore=20.0, Keyway="One", BeltWidth=30.0,
+         PulleyStyle="Unflanged", title="HTD", **metric)
+    grab(doc, "pulleys.png", 1600, 900)
     App.closeDocument(doc.Name)
 
 

@@ -421,6 +421,17 @@ for sid, standard, prefix, category, cat_order, subcategory, units, sort in spur
     dst.execute("insert into sizes select ?, size, base_size, sort, params from sizes where part_type = ?", (pid, sid))
     n_sizes += dst.execute("select count(*) from sizes where part_type = ?", (pid,)).fetchone()[0]
 
+# metric belt pulleys: not in the Toolbox, approximate dimensions from pulley_data
+for k, profile in enumerate(pulley_data.METRIC):
+    pid = f"metric:timing_pulley_{profile.lower()}"
+    # "ISO" only picks the metric shaft and keyway table
+    dst.execute("insert into part_types values (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (pid, "Metric Belts", "ISO", "Power Transmission", 0, "Timing Belt Pulleys",
+                 f"{profile} Timing Pulley (approximate)", "", "timing_pulley", "mm", None, k))
+    for j, (label, prm) in enumerate(pulley_data.metric(profile)):
+        dst.execute("insert into sizes values (?,?,?,?,?)", (pid, label, label, j, json.dumps(prm)))
+        n_sizes += 1
+
 dst.execute("insert into meta values ('source', ?)", (os.path.basename(SRC),))
 dst.execute("insert into meta values ('note', 'Derived from SOLIDWORKS Toolbox data. Personal use only; do not redistribute.')")
 dst.commit()
